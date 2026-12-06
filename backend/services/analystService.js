@@ -204,25 +204,44 @@ async function getBetPosition(userId, betId) {
 }
 
 // Portfolio-wide exposure. Core is reported as one total, never by holding.
+//
+// Everything here is on one footing so the figures add up: idle brokerage
+// cash outside retirement accounts is counted as cash (as the dashboard
+// does) and left out of the buckets, and every percentage says what it is
+// a share of.
 async function getPortfolioExposure(userId) {
   await ensureCore(userId);
   const [snapshot, byBet] = await Promise.all([computeSnapshot(userId), computeByBet(userId)]);
-  const total = byBet.totals.current_value;
+  const isIdleCash = (h) => !h.is_retirement && ((h.type || '').toLowerCase() === 'cash' || (h.ticker || '').startsWith('CUR:'));
+  const buckets = byBet.buckets.map(b => {
+    const holdings = b.holdings.filter(h => !isIdleCash(h));
+    return { bet: b.bet, holdings, value: holdings.reduce((s, h) => s + (h.current_value || 0), 0) };
+  });
+  const invested = buckets.reduce((s, b) => s + b.value, 0);
   return {
     net_worth: round(snapshot.net_worth),
     cash: round(snapshot.assets.cash),
-    invested_total: round(total),
-    allocation_by_bet_type: Object.fromEntries(Object.entries(snapshot.allocation).map(([k, v]) => [k, round(v)])),
-    buckets: byBet.buckets.map(b => ({
+    invested_total: round(invested),
+    buckets: buckets.map(b => ({
       name: b.bet.name,
       type: b.bet.type,
       tickers: b.bet.type === 'Core' ? undefined : Array.from(new Set(b.holdings.map(h => h.ticker).filter(Boolean))),
-      current_value: round(b.current_value),
-      pct_of_all_investments: total > 0 ? round((b.current_value / total) * 100, 1) : null,
+      current_value: round(b.value),
+      pct_of_invested_total: invested > 0 ? round((b.value / invested) * 100, 1) : null,
     })),
-    top_holdings_across_all_accounts: snapshot.top_holdings.map(h => ({
-      ticker: h.ticker, name: h.name, value: round(h.value), pct_invested: round(h.pct_invested, 1),
-    })),
+    largest_holdings_across_all_accounts: {
+      pct_is_share_of: 'securities_total',
+      securities_total: round(snapshot.non_cash_invested),
+      holdings: snapshot.top_holdings.map(h => ({
+        ticker: h.ticker, name: h.name, value: round(h.value), pct: round(h.pct_invested, 1),
+      })),
+    },
+    notes: [
+      'cash is bank balances plus idle brokerage cash outside retirement accounts; it is not part of invested_total.',
+      'The Core bucket is the full value of retirement accounts, including cash held inside them.',
+      'securities_total counts securities only across all accounts, so it is smaller than invested_total by the cash held inside retirement accounts.',
+      'A ticker held both in a retirement account and outside one appears in largest_holdings as one combined position.',
+    ],
   };
 }
 
@@ -251,7 +270,7 @@ const TOOL_DEFS = {
   },
   get_portfolio_exposure: {
     name: 'get_portfolio_exposure',
-    description: 'Portfolio-wide exposure: net worth, cash, allocation by bet type, each bet\'s value and weight (the retirement Core as a single total), and the largest holdings across all accounts.',
+    description: 'Portfolio-wide exposure: net worth, cash, each bet\'s value and share of invested assets (the retirement Core as a single total), and the largest holdings across all accounts. Each percentage states what it is a share of; read the notes field before comparing figures.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
   },
   get_ips: {
@@ -320,7 +339,7 @@ async function runAgent({ system, messages: initial, tools, handlers = {}, effor
       for await (const event of stream) {
         if (event.type === 'content_block_start') {
           const b = event.content_block;
-          if (b.type === 'tool_use' || b.type === 'server_tool_use') pending.set(event.index, { name: b.name, json: '' });
+          if (b.type === 'tool_use' || b.type === 'server_tool_use') pending.set(event.index, { name: b.name, json: '', input: b.input });
           // Separate text blocks, so text written before a search never
           // runs into the heading that follows it.
           if (b.type === 'text' && text && !text.endsWith('\n\n')) {
@@ -335,11 +354,12 @@ async function runAgent({ system, messages: initial, tools, handlers = {}, effor
             pending.get(event.index).json += event.delta.partial_json || '';
           }
         } else if (event.type === 'content_block_stop' && pending.has(event.index)) {
-          const { name, json } = pending.get(event.index);
+          const { name, json, input: initial } = pending.get(event.index);
           pending.delete(event.index);
           let detail = null;
           try {
-            const input = json ? JSON.parse(json) : {};
+            // Some server tools send their input whole on the start event.
+            const input = json ? JSON.parse(json) : (initial || {});
             detail = input.query || input.url || input.ticker || null;
           } catch { /* a status line is not worth failing over */ }
           onEvent({ type: 'tool', name, detail });

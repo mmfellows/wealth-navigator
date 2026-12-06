@@ -190,6 +190,15 @@ const SECRET_BET = {
       if (core) assert.equal(core.tickers, undefined);
       const sum = exposure.buckets.reduce((s, b) => s + b.current_value, 0);
       assert.ok(Math.abs(sum - exposure.invested_total) < 1, 'bucket values do not add up to the total');
+      // Same footing as the dashboard: buckets + cash = total assets.
+      const { computeSnapshot } = require('../services/snapshotService');
+      const snapshot = await computeSnapshot(userId);
+      assert.ok(Math.abs(exposure.invested_total + exposure.cash - snapshot.assets.total) < 1, 'invested + cash does not equal total assets');
+      const pcts = exposure.buckets.reduce((s, b) => s + b.pct_of_invested_total, 0);
+      assert.ok(Math.abs(pcts - 100) < 0.5, 'bucket percentages do not add up to 100');
+      const top = exposure.largest_holdings_across_all_accounts;
+      for (const h of top.holdings) assert.ok(Math.abs(h.value / top.securities_total * 100 - h.pct) < 0.1, `${h.ticker} pct does not match its stated denominator`);
+      assert.ok(!exposure.buckets.some(b => (b.tickers || []).some(t => t.startsWith('CUR:'))), 'idle cash listed as a holding');
     });
     await check('IPS tool never returns the user id', async () => {
       const ips = await analyst.getIps(userId);

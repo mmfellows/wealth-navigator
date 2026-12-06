@@ -224,6 +224,8 @@ async function computeSnapshot(userId) {
     liabilities,
     allocation,
     top_holdings: topHoldings,
+    // Denominator of top_holdings[].pct_invested.
+    non_cash_invested: nonCashInvested,
     accounts,
     generated_at: new Date().toISOString(),
   };

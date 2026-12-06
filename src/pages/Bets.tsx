@@ -16,6 +16,7 @@ interface Bet {
   target_sell_date: string | null;
   actual_sell_date: string | null;
   thesis: string;
+  invalidation?: string;
   status: BetStatus;
   is_synthetic: boolean;
   created_at: string;
@@ -44,6 +45,7 @@ const emptyForm = {
   buy_date: '',
   target_sell_date: '',
   thesis: '',
+  invalidation: '',
   status: 'active' as BetStatus,
 };
 
@@ -98,6 +100,7 @@ const Bets: React.FC = () => {
       buy_date: bet.buy_date || '',
       target_sell_date: bet.target_sell_date || '',
       thesis: bet.thesis || '',
+      invalidation: bet.invalidation || '',
       status: bet.status,
     });
     setSubmitError(null);
@@ -119,6 +122,7 @@ const Bets: React.FC = () => {
       buy_date: form.buy_date || null,
       target_sell_date: form.target_sell_date || null,
       thesis: form.thesis,
+      invalidation: form.invalidation,
       status: form.status,
     };
 
@@ -228,6 +232,9 @@ const Bets: React.FC = () => {
               </div>
 
               {bet.thesis && <p className="text-sm text-ever-dim mb-3">{bet.thesis}</p>}
+              {bet.invalidation && (
+                <p className="text-sm text-ever-dim mb-3"><span className="text-ever-faint">Wrong if: </span>{bet.invalidation}</p>
+              )}
 
               <div className="text-xs text-ever-dim space-y-0.5">
                 {bet.buy_date && <div>Bought: {bet.buy_date}</div>}
@@ -334,6 +341,18 @@ const Bets: React.FC = () => {
                   placeholder="Why this bet? What's the catalyst, time horizon, exit condition?"
                   className="w-full px-3 py-2 bg-ever-bg border border-ever-line text-ever-ink placeholder-ever-faint rounded-lg focus:outline-none focus:border-ever-lime"
                 />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-ever-dim mb-1">What would prove me wrong</label>
+                <textarea
+                  rows={3}
+                  value={form.invalidation}
+                  onChange={e => setForm({ ...form, invalidation: e.target.value })}
+                  placeholder="Specific, checkable things. e.g. Two straight quarters of falling data-center revenue; gross margin below 60%."
+                  className="w-full px-3 py-2 bg-ever-bg border border-ever-line text-ever-ink placeholder-ever-faint rounded-lg focus:outline-none focus:border-ever-lime"
+                />
+                <p className="mt-1 text-xs text-ever-faint">The Analyst checks each of these against the evidence when it briefs this bet.</p>
               </div>
 
               {submitError && (

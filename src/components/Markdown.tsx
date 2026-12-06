@@ -1,19 +1,21 @@
 import React from 'react';
 
 // Minimal Markdown renderer for chat replies: paragraphs, headings, bullet
-// and numbered lists, pipe tables, **bold**, *italic*, `code`. Enough for
+// and numbered lists, pipe tables, **bold**, *italic*, `code`, [links](https://…). Enough for
 // what the planner writes without pulling in a full parser.
 
 function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
   const out: React.ReactNode[] = [];
-  const re = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g;
+  const re = /(\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g;
   let last = 0;
   let m: RegExpExecArray | null;
   let i = 0;
   while ((m = re.exec(text)) !== null) {
     if (m.index > last) out.push(text.slice(last, m.index));
     const tok = m[0];
-    if (tok.startsWith('**')) out.push(<strong key={`${keyPrefix}-b${i}`} className="font-semibold text-ever-ink">{tok.slice(2, -2)}</strong>);
+    const link = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(tok);
+    if (link) out.push(<a key={`${keyPrefix}-a${i}`} href={link[2]} target="_blank" rel="noopener noreferrer" className="text-ever-teal underline decoration-ever-teal/40 underline-offset-2 hover:decoration-ever-teal">{link[1]}</a>);
+    else if (tok.startsWith('**')) out.push(<strong key={`${keyPrefix}-b${i}`} className="font-semibold text-ever-ink">{tok.slice(2, -2)}</strong>);
     else if (tok.startsWith('`')) out.push(<code key={`${keyPrefix}-c${i}`} className="font-mono text-[12px] bg-white/10 rounded px-1">{tok.slice(1, -1)}</code>);
     else out.push(<em key={`${keyPrefix}-i${i}`}>{tok.slice(1, -1)}</em>);
     last = m.index + tok.length;

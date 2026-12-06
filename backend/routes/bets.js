@@ -108,6 +108,9 @@ function validateBetInput(body, { isUpdate = false } = {}) {
   if (body.target_sell_date !== undefined) out.target_sell_date = body.target_sell_date || null;
   if (body.actual_sell_date !== undefined) out.actual_sell_date = body.actual_sell_date || null;
   if (body.thesis !== undefined) out.thesis = (body.thesis || '').toString();
+  // What would prove the thesis wrong. The portfolio analyst checks evidence
+  // against this text, so it is stored exactly as written.
+  if (body.invalidation !== undefined) out.invalidation = (body.invalidation || '').toString();
 
   return { errors, data: out };
 }
@@ -159,6 +162,7 @@ router.post('/', optionalAuth, async (req, res) => {
       target_sell_date: data.target_sell_date || null,
       actual_sell_date: data.actual_sell_date || null,
       thesis: data.thesis || '',
+      invalidation: data.invalidation || '',
       status: data.status || 'active',
       is_synthetic: false,
       created_at: now,

@@ -1,0 +1,643 @@
+// Portfolio analyst — an on-demand briefing for each bet plus a
+// portfolio-level view. See docs/analyst-agent-brief.md.
+//
+// The analyst informs and never advises: no buy/sell/hold, no price targets
+// of its own. Each bet is briefed in two passes:
+//
+//   research  blind. The model sees only the tickers and the bet's horizon,
+//             researches with web search, and writes the facts sections.
+//   thesis    the thesis, the "what would prove me wrong" text and the
+//             position are revealed, and the evidence already gathered is
+//             checked against them.
+//
+// The blind split is enforced here, in what each request is built from
+// (blindView), not by asking the model to ignore things it can see.
+//
+// Requires ANTHROPIC_API_KEY. Every pass is its own HTTP request from the
+// page, so each stays inside the function time limit.
+
+const Anthropic = require('@anthropic-ai/sdk');
+const axios = require('axios');
+const { db, docToObj } = require('./database');
+const { computeSnapshot } = require('./snapshotService');
+const { computeByBet } = require('./portfolioByBet');
+
+const MODEL = process.env.ANALYST_MODEL || 'claude-opus-5-5';
+const MAX_TOKENS = 32000;
+// One pass must finish inside the 300s function limit, with room to save.
+const PASS_DEADLINE_MS = 270000;
+const MAX_TURNS = 12;
+
+let client = null;
+function getClient() {
+  if (!client && process.env.ANTHROPIC_API_KEY) client = new Anthropic();
+  return client;
+}
+const isConfigured = () => Boolean(process.env.ANTHROPIC_API_KEY);
+// Lets the check script drive the loop with a scripted client.
+function setClientForTests(fake) { client = fake; }
+
+const RESEARCH_HEADINGS = ['What changed', 'Risks', 'Opportunities', 'Upcoming catalysts', 'Industry trends', 'Macro sensitivities'];
+const THESIS_HEADING = 'Thesis check';
+const HORIZONS = {
+  Long: 'multi-year holding period',
+  Mid: 'holding period of months to a couple of years',
+  Short: 'short-term, speculative holding period',
+};
+
+// ---------------------------------------------------------------------------
+// Prompts
+// ---------------------------------------------------------------------------
+
+const RULES = `You are the portfolio analyst inside Wealth Navigator, a personal investing app used by one experienced, self-directed investor. Your job is to give them an accurate picture of what bears on their positions. They make the decisions; you supply the evidence. A briefing that leans toward what the investor already believes, or that fills space with claims you could not source, is worse than a short one, because they will act on it.
+
+How to work:
+- Inform, never advise. Do not say or imply buy, sell, hold, add, trim or wait, and do not produce price targets or fair-value estimates of your own. Analyst ratings, consensus estimates and targets may be reported as attributed facts ("consensus EPS for FY26 is X, per Y").
+- Source every factual claim about the outside world with a markdown link to where you found it and the date of the source, like ([Reuters, 2026-11-30](https://...)). Use the publication or filing date, not today's date. If you could not find a source for something, leave it out or say plainly that you could not confirm it.
+- Keep facts and your own inferences apart. Mark an inference by starting the sentence with "Inference:" so the reader can weigh it differently from a sourced fact.
+- Hold favourable and unfavourable evidence to the same standard. Do not pad one side to balance the other: if the evidence is lopsided, the briefing should be too.
+- Prefer primary and recent sources: company filings and releases, regulators, central banks, exchange calendars, established financial press. Say when the freshest thing you found is old.
+- For dates of future events, give the date only if a source confirms it, and say "date not confirmed" otherwise. Do not estimate a date from past patterns without labelling it as an estimate.
+- Numbers about the investor's own holdings come only from the tools. Do not calculate position values, weights or returns yourself.
+- "Nothing material" is a complete and acceptable answer for any section. Do not invent items to fill one.
+- Do your research first, without writing any text. When you have what you need, write the briefing in one go, beginning directly with the first section heading. Write plainly and concisely, in short bullets under each heading.`;
+
+const RESEARCH_SYSTEM = `${RULES}
+
+This pass is the research briefing for one position. You are given only the ticker symbols and the holding horizon. You have not been told why the investor owns it, what they paid or how it has done for them, and that is deliberate: research it as you would for anyone.
+
+Write exactly these sections, in this order, each as a level-2 markdown heading:
+
+## What changed
+What is new since the previous briefing, if one is provided below; otherwise the most significant developments of roughly the last three months.
+
+## Risks
+Company-specific and position-specific risks, each with its basis.
+
+## Opportunities
+Held to the same standard as risks.
+
+## Upcoming catalysts
+Dated events in roughly the next six months: earnings, product or regulatory decisions, investor days, lockups, index changes, court dates. One per bullet, date first.
+
+## Industry trends
+What is changing for the sector and the main competitors.
+
+## Macro sensitivities
+Rates, the dollar, commodities, trade and regulatory policy, and any other macro factor that matters here. For each, say which direction of change helps or hurts and why, and where that factor stands now.`;
+
+const THESIS_SYSTEM = `${RULES}
+
+This pass is the thesis check for one position. You are given the research briefing that was written blind for this position, and now also the investor's own thesis, their statement of what would prove the thesis wrong, and (through the tool) the position itself.
+
+Test the thesis against the evidence in the research briefing. You may run a small number of searches to check a specific point the thesis depends on that the research did not cover. Do not re-argue the research, and do not soften what it found because of what the thesis says.
+
+Write exactly one section:
+
+## Thesis check
+- **Evidence for** the thesis, drawn from the research briefing.
+- **Evidence against** it.
+- **Invalidation criteria:** take each criterion the investor wrote and state whether it is met, partly met or not met, with the evidence. If they wrote none, say so in one line and note that there is no pre-set yardstick for this bet.
+- **Position context:** size and weight from the tool, stated factually.
+- **Not yet known:** what would most change this assessment and when it might become known.
+
+A criterion being met is a fact to report clearly at the top of the section. It is still not a recommendation.`;
+
+const PORTFOLIO_SYSTEM = `${RULES}
+
+This pass is the portfolio view. You are given the briefings written for each bet in this run, and tools for the portfolio's exposure and the investor's Investment Policy Statement (IPS).
+
+Write exactly these sections, each as a level-2 markdown heading:
+
+## Concentration
+Position and bet-type weights from the tool, stated factually, including cash and the retirement Core as a single total. Do not analyse what the Core holds.
+
+## Shared drivers
+Bets that depend on the same underlying factor (the same rate path, customer, supply chain, regulation, commodity or theme), naming the factor and the bets, with the evidence from the briefings.
+
+## Upcoming calendar
+The dated catalysts from all the briefings merged into one list in date order.
+
+## Against the IPS
+Where current exposure sits relative to what the IPS says, stated as differences. If there is no IPS or it has no measurable targets, say so in one line.`;
+
+const CHAT_SYSTEM = `${RULES}
+
+The investor is asking follow-up questions about an analysis run. The briefings from that run are below. Answer from them and from fresh research when the question needs it, under the same rules. If asked what they should do, lay out the considerations on each side and say that the decision is theirs; mention once, briefly, that this is research and not personalised investment advice.`;
+
+// ---------------------------------------------------------------------------
+// Tools
+// ---------------------------------------------------------------------------
+
+const webSearch = (maxUses) => ({ type: 'web_search_20260209', name: 'web_search', max_uses: maxUses });
+const webFetch = (maxUses) => ({ type: 'web_fetch_20260209', name: 'web_fetch', max_uses: maxUses });
+
+const TICKER_RE = /^[A-Z0-9.\-^=]{1,12}$/;
+const round = (n, d = 2) => (n == null || !Number.isFinite(n) ? null : Math.round(n * 10 ** d) / 10 ** d);
+
+// Price, 52-week range and trailing returns from a year of daily closes.
+async function getQuote(ticker) {
+  const symbol = String(ticker || '').toUpperCase().trim();
+  if (!TICKER_RE.test(symbol)) return { error: `"${ticker}" is not a valid ticker symbol` };
+  try {
+    const { data } = await axios.get(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}`, {
+      params: { range: '1y', interval: '1d' },
+      timeout: 8000,
+      headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
+    });
+    const result = data?.chart?.result?.[0];
+    if (!result?.meta?.regularMarketPrice) return { error: `No price data for ${symbol}` };
+    const { meta } = result;
+    const closes = (result.indicators?.quote?.[0]?.close || []).filter(c => c != null);
+    const price = meta.regularMarketPrice;
+    const back = (days) => (closes.length > days ? round((price / closes[closes.length - 1 - days] - 1) * 100, 1) : null);
+    return {
+      ticker: symbol,
+      name: meta.longName || meta.shortName || symbol,
+      instrument_type: meta.instrumentType || null,
+      currency: meta.currency || null,
+      price: round(price),
+      as_of: meta.regularMarketTime ? new Date(meta.regularMarketTime * 1000).toISOString() : null,
+      week52_high: round(meta.fiftyTwoWeekHigh),
+      week52_low: round(meta.fiftyTwoWeekLow),
+      pct_below_52w_high: meta.fiftyTwoWeekHigh ? round((1 - price / meta.fiftyTwoWeekHigh) * 100, 1) : null,
+      return_pct: { '1m': back(21), '3m': back(63), '6m': back(126), '1y': closes.length ? round((price / closes[0] - 1) * 100, 1) : null },
+      source: 'Yahoo Finance daily closes',
+    };
+  } catch (err) {
+    return { error: `Quote lookup failed for ${symbol}` };
+  }
+}
+
+async function ensureCore(userId) {
+  // Required lazily: routes/bets requires the auth middleware, which this
+  // service has no other reason to load.
+  await require('../routes/bets').ensureSyntheticCoreBet(userId);
+}
+
+// One bet's position as the Bets page shows it.
+async function getBetPosition(userId, betId) {
+  await ensureCore(userId);
+  const { buckets, totals } = await computeByBet(userId);
+  const bucket = buckets.find(b => b.bet.id === betId);
+  if (!bucket) return { held: false, note: 'No holdings are currently bucketed into this bet.' };
+  const nonCore = buckets.filter(b => b.bet.type !== 'Core').reduce((s, b) => s + b.current_value, 0);
+  const basisComplete = bucket.holdings.every(h => h.cost_basis_total != null);
+  return {
+    held: bucket.holdings.length > 0,
+    current_value: round(bucket.current_value),
+    pct_of_all_investments: totals.current_value > 0 ? round((bucket.current_value / totals.current_value) * 100, 1) : null,
+    pct_of_investments_outside_retirement: nonCore > 0 ? round((bucket.current_value / nonCore) * 100, 1) : null,
+    cost_basis: round(bucket.cost_basis),
+    cost_basis_complete: basisComplete,
+    gain_loss: basisComplete ? round(bucket.pnl) : null,
+    gain_loss_pct: basisComplete ? round(bucket.pnl_pct, 1) : null,
+    holdings: bucket.holdings.map(h => ({
+      ticker: h.ticker,
+      name: h.name,
+      quantity: h.quantity,
+      current_value: round(h.current_value),
+      cost_basis_total: round(h.cost_basis_total),
+      account: [h.institution_name, h.account_name].filter(Boolean).join(' · '),
+    })),
+  };
+}
+
+// Portfolio-wide exposure. Core is reported as one total, never by holding.
+async function getPortfolioExposure(userId) {
+  await ensureCore(userId);
+  const [snapshot, byBet] = await Promise.all([computeSnapshot(userId), computeByBet(userId)]);
+  const total = byBet.totals.current_value;
+  return {
+    net_worth: round(snapshot.net_worth),
+    cash: round(snapshot.assets.cash),
+    invested_total: round(total),
+    allocation_by_bet_type: Object.fromEntries(Object.entries(snapshot.allocation).map(([k, v]) => [k, round(v)])),
+    buckets: byBet.buckets.map(b => ({
+      name: b.bet.name,
+      type: b.bet.type,
+      tickers: b.bet.type === 'Core' ? undefined : Array.from(new Set(b.holdings.map(h => h.ticker).filter(Boolean))),
+      current_value: round(b.current_value),
+      pct_of_all_investments: total > 0 ? round((b.current_value / total) * 100, 1) : null,
+    })),
+    top_holdings_across_all_accounts: snapshot.top_holdings.map(h => ({
+      ticker: h.ticker, name: h.name, value: round(h.value), pct_invested: round(h.pct_invested, 1),
+    })),
+  };
+}
+
+async function getIps(userId) {
+  const snap = await db.collection('investment_policy_statements').where('user_id', '==', userId).limit(1).get();
+  if (snap.empty) return { exists: false };
+  const { user_id: _u, ...ips } = snap.docs[0].data();
+  return { exists: true, ...ips };
+}
+
+const TOOL_DEFS = {
+  get_quote: {
+    name: 'get_quote',
+    description: 'Current price, 52-week range and trailing 1m/3m/6m/1y price returns for a ticker. Use this for price facts instead of searching for them.',
+    input_schema: { type: 'object', properties: { ticker: { type: 'string', description: 'Ticker symbol, e.g. NVDA' } }, required: ['ticker'], additionalProperties: false },
+  },
+  get_bet_position: {
+    name: 'get_bet_position',
+    description: 'The investor\'s position in this bet: current value, weight in their investments, cost basis and gain/loss where the brokerage reports it, and the holdings by ticker.',
+    input_schema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  get_bet_position_by_id: {
+    name: 'get_bet_position',
+    description: 'The investor\'s position in one bet: current value, weight in their investments, cost basis and gain/loss where the brokerage reports it, and the holdings by ticker.',
+    input_schema: { type: 'object', properties: { bet_id: { type: 'string', description: 'A bet id from the run\'s bet list' } }, required: ['bet_id'], additionalProperties: false },
+  },
+  get_portfolio_exposure: {
+    name: 'get_portfolio_exposure',
+    description: 'Portfolio-wide exposure: net worth, cash, allocation by bet type, each bet\'s value and weight (the retirement Core as a single total), and the largest holdings across all accounts.',
+    input_schema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  get_ips: {
+    name: 'get_ips',
+    description: 'The investor\'s Investment Policy Statement: philosophy, risk tolerance, horizon, objectives, allocation and rebalancing strategy.',
+    input_schema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+};
+
+// ---------------------------------------------------------------------------
+// The agent loop
+// ---------------------------------------------------------------------------
+
+// Everything from the first section heading on. The model is asked not to
+// narrate while researching; this drops any stray preamble if it does.
+function trimToBriefing(text) {
+  const at = text.search(/^## /m);
+  return (at >= 0 ? text.slice(at) : text).trim();
+}
+
+function collectSources(message, into) {
+  for (const block of message.content) {
+    if (block.type === 'web_search_tool_result' && Array.isArray(block.content)) {
+      for (const r of block.content) {
+        if (r.type === 'web_search_result' && r.url && !into.has(r.url)) {
+          into.set(r.url, { url: r.url, title: r.title || r.url, page_age: r.page_age || null });
+        }
+      }
+    }
+  }
+}
+
+// Runs one model turn to completion: streams text and tool activity to
+// onEvent, runs our own tools, and resumes turns the server paused.
+//   onEvent({type:'text', text}) | ({type:'tool', name, detail})
+// Returns { text, sources, stop_reason, usage }.
+async function runAgent({ system, messages: initial, tools, handlers = {}, effort = 'high', onEvent = () => {} }) {
+  const anthropic = getClient();
+  const messages = [...initial];
+  const sources = new Map();
+  const usage = { input_tokens: 0, output_tokens: 0, web_searches: 0 };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PASS_DEADLINE_MS);
+  let text = '';
+  let stopReason = null;
+
+  try {
+    for (let turn = 0; turn < MAX_TURNS; turn++) {
+      const stream = anthropic.beta.messages.stream({
+        model: MODEL,
+        max_tokens: MAX_TOKENS,
+        thinking: { type: 'adaptive' },
+        output_config: { effort },
+        // If a safety classifier declines the request, the API retries it on
+        // a fallback model instead of returning a refusal.
+        betas: ['server-side-fallback-2026-07-01'],
+        fallbacks: 'default',
+        system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
+        tools,
+        messages,
+      }, { signal: controller.signal });
+
+      // Tool inputs arrive as JSON fragments; keep them per block so the
+      // page can show what is being searched for.
+      const pending = new Map();
+      for await (const event of stream) {
+        if (event.type === 'content_block_start') {
+          const b = event.content_block;
+          if (b.type === 'tool_use' || b.type === 'server_tool_use') pending.set(event.index, { name: b.name, json: '' });
+          // Separate text blocks, so text written before a search never
+          // runs into the heading that follows it.
+          if (b.type === 'text' && text && !text.endsWith('\n\n')) {
+            text += '\n\n';
+            onEvent({ type: 'text', text: '\n\n' });
+          }
+        } else if (event.type === 'content_block_delta') {
+          if (event.delta.type === 'text_delta' && event.delta.text) {
+            text += event.delta.text;
+            onEvent({ type: 'text', text: event.delta.text });
+          } else if (event.delta.type === 'input_json_delta' && pending.has(event.index)) {
+            pending.get(event.index).json += event.delta.partial_json || '';
+          }
+        } else if (event.type === 'content_block_stop' && pending.has(event.index)) {
+          const { name, json } = pending.get(event.index);
+          pending.delete(event.index);
+          let detail = null;
+          try {
+            const input = json ? JSON.parse(json) : {};
+            detail = input.query || input.url || input.ticker || null;
+          } catch { /* a status line is not worth failing over */ }
+          onEvent({ type: 'tool', name, detail });
+        }
+      }
+
+      const message = await stream.finalMessage();
+      stopReason = message.stop_reason;
+      usage.input_tokens += (message.usage?.input_tokens || 0) + (message.usage?.cache_read_input_tokens || 0) + (message.usage?.cache_creation_input_tokens || 0);
+      usage.output_tokens += message.usage?.output_tokens || 0;
+      usage.web_searches += message.usage?.server_tool_use?.web_search_requests || 0;
+      collectSources(message, sources);
+
+      if (stopReason === 'refusal') {
+        const note = 'The model declined this request.';
+        text += note;
+        onEvent({ type: 'text', text: note });
+        break;
+      }
+      // The server paused a long search turn: send it back as-is to continue.
+      if (stopReason === 'pause_turn') {
+        messages.push({ role: 'assistant', content: message.content });
+        continue;
+      }
+      const toolUses = message.content.filter(b => b.type === 'tool_use');
+      if (stopReason !== 'tool_use' || toolUses.length === 0) break;
+
+      messages.push({ role: 'assistant', content: message.content });
+      const results = await Promise.all(toolUses.map(async (use) => {
+        const handler = handlers[use.name];
+        try {
+          if (!handler) throw new Error(`Unknown tool ${use.name}`);
+          const out = await handler(use.input && typeof use.input === 'object' ? use.input : {});
+          return { type: 'tool_result', tool_use_id: use.id, content: JSON.stringify(out) };
+        } catch (err) {
+          console.error(`Analyst tool ${use.name} failed:`, err);
+          return { type: 'tool_result', tool_use_id: use.id, is_error: true, content: 'This tool failed. Say that the data was unavailable instead of estimating it.' };
+        }
+      }));
+      messages.push({ role: 'user', content: results });
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+
+  return { text: text.trim(), sources: Array.from(sources.values()).slice(0, 80), stop_reason: stopReason, usage };
+}
+
+// ---------------------------------------------------------------------------
+// Request builders (pure, so the blind pass can be checked in tests)
+// ---------------------------------------------------------------------------
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+// The only parts of a bet the research pass may see.
+function blindView(bet) {
+  return {
+    tickers: (bet.tickers || []).map(t => String(t).toUpperCase()),
+    horizon: HORIZONS[bet.type] || 'unspecified holding period',
+  };
+}
+
+// `prior` is the previous research briefing for the same bet, which was
+// itself written blind, so passing it back keeps this pass blind.
+function buildResearchRequest(bet, prior = null) {
+  const view = blindView(bet);
+  const lines = [
+    `Today is ${today()}.`,
+    `Position to research: ${view.tickers.join(', ')}.`,
+    `Horizon: ${view.horizon}.`,
+  ];
+  if (view.tickers.length > 1) lines.push('These tickers are held together as one position; cover what they have in common and what is specific to each.');
+  if (prior?.text) {
+    lines.push('', `Previous research briefing, written ${String(prior.at || '').slice(0, 10) || 'earlier'}. Use it only to work out what has changed since; re-verify anything you carry forward.`, '', '<previous_briefing>', prior.text, '</previous_briefing>');
+  } else {
+    lines.push('', 'There is no previous briefing for this position.');
+  }
+  return {
+    system: RESEARCH_SYSTEM,
+    messages: [{ role: 'user', content: lines.join('\n') }],
+    tools: [webSearch(8), webFetch(4), TOOL_DEFS.get_quote],
+    effort: 'medium',
+  };
+}
+
+function buildThesisRequest(bet, researchText) {
+  const content = [
+    `Today is ${today()}.`,
+    `Bet: ${bet.name} (${(bet.tickers || []).join(', ')}), ${HORIZONS[bet.type] || bet.type}.`,
+    '',
+    '<thesis>', bet.thesis?.trim() || '(The investor has not written a thesis for this bet.)', '</thesis>',
+    '',
+    '<what_would_prove_it_wrong>', bet.invalidation?.trim() || '(None written.)', '</what_would_prove_it_wrong>',
+    '',
+    '<research_briefing>', researchText, '</research_briefing>',
+  ].join('\n');
+  return {
+    system: THESIS_SYSTEM,
+    messages: [{ role: 'user', content }],
+    tools: [TOOL_DEFS.get_bet_position, webSearch(3)],
+    effort: 'medium',
+  };
+}
+
+const briefingBlock = (bet, b) => [
+  `<bet id="${bet.bet_id}" name="${bet.name}" type="${bet.type}" tickers="${(bet.tickers || []).join(', ')}">`,
+  b?.research?.text || '(No research briefing was produced for this bet.)',
+  b?.thesis?.text || '',
+  '</bet>',
+].join('\n');
+
+function buildPortfolioRequest(run) {
+  const blocks = run.bets.map(bet => briefingBlock(bet, run.briefings?.[bet.bet_id]));
+  return {
+    system: PORTFOLIO_SYSTEM,
+    messages: [{ role: 'user', content: [`Today is ${today()}.`, '', 'Briefings from this run:', '', ...blocks].join('\n') }],
+    tools: [TOOL_DEFS.get_portfolio_exposure, TOOL_DEFS.get_ips, webSearch(3)],
+    effort: 'medium',
+  };
+}
+
+function buildChatRequest(run, query) {
+  const blocks = run.bets.map(bet => briefingBlock(bet, run.briefings?.[bet.bet_id]));
+  const context = [
+    `The run was started ${String(run.created_at).slice(0, 10)}.`,
+    '', ...blocks,
+    run.portfolio?.text ? `\n<portfolio_view>\n${run.portfolio.text}\n</portfolio_view>` : '',
+  ].join('\n');
+  const history = (run.chat || [])
+    .filter(m => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
+    .slice(-12)
+    .map(m => ({ role: m.role, content: m.content }));
+  return {
+    system: `${CHAT_SYSTEM}\n\n${context}`,
+    messages: [...history, { role: 'user', content: `Today is ${today()}.\n\n${query}` }],
+    tools: [webSearch(5), webFetch(3), TOOL_DEFS.get_quote, TOOL_DEFS.get_bet_position_by_id, TOOL_DEFS.get_portfolio_exposure, TOOL_DEFS.get_ips],
+    effort: 'medium',
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Runs
+// ---------------------------------------------------------------------------
+
+const runs = () => db.collection('analyst_runs');
+
+async function loadRun(userId, runId) {
+  const doc = await runs().doc(runId).get();
+  if (!doc.exists || doc.data().user_id !== userId) return null;
+  return docToObj(doc);
+}
+
+// The bets a run covers: active or planned, never the synthetic Core, and
+// only those with tickers to research.
+async function analysableBets(userId) {
+  const snap = await db.collection('bets').where('user_id', '==', userId).get();
+  return snap.docs.map(docToObj)
+    .filter(b => !b.is_synthetic && b.status !== 'closed' && (b.tickers || []).length > 0)
+    .sort((a, b) => (a.created_at || '').localeCompare(b.created_at || ''));
+}
+
+async function createRun(userId, betIds = null) {
+  let bets = await analysableBets(userId);
+  if (Array.isArray(betIds) && betIds.length) bets = bets.filter(b => betIds.includes(b.id));
+  const now = new Date().toISOString();
+  const doc = {
+    user_id: userId,
+    model: MODEL,
+    created_at: now,
+    updated_at: now,
+    bets: bets.map(b => ({
+      bet_id: b.id, name: b.name, type: b.type, tickers: b.tickers || [], status: b.status,
+      has_thesis: Boolean(b.thesis?.trim()), has_invalidation: Boolean(b.invalidation?.trim()),
+    })),
+    briefings: {},
+    portfolio: null,
+    chat: [],
+  };
+  const ref = await runs().add(doc);
+  return { id: ref.id, ...doc };
+}
+
+// Newest first. Sorted in memory: where(user_id) + orderBy(created_at)
+// would need a composite index.
+async function listRuns(userId, limit = 30) {
+  const snap = await runs().where('user_id', '==', userId).get();
+  return snap.docs.map(docToObj)
+    .sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''))
+    .slice(0, limit)
+    .map(r => ({
+      id: r.id,
+      created_at: r.created_at,
+      bets: (r.bets || []).map(b => ({ bet_id: b.bet_id, name: b.name })),
+      briefed: Object.values(r.briefings || {}).filter(b => b?.research?.text).length,
+      has_portfolio: Boolean(r.portfolio?.text),
+    }));
+}
+
+async function deleteRun(userId, runId) {
+  const run = await loadRun(userId, runId);
+  if (!run) return false;
+  await runs().doc(runId).delete();
+  return true;
+}
+
+// The most recent research briefing for this bet from an earlier run.
+async function priorResearch(userId, betId, excludeRunId) {
+  const snap = await runs().where('user_id', '==', userId).get();
+  const prior = snap.docs.map(docToObj)
+    .filter(r => r.id !== excludeRunId && r.briefings?.[betId]?.research?.text)
+    .sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''))[0];
+  return prior ? { text: prior.briefings[betId].research.text, at: prior.briefings[betId].research.at } : null;
+}
+
+const stamp = (result) => ({
+  text: trimToBriefing(result.text),
+  sources: result.sources,
+  usage: result.usage,
+  stop_reason: result.stop_reason,
+  at: new Date().toISOString(),
+});
+
+// One pass ('research' or 'thesis') for one bet of a run.
+async function briefBet(userId, runId, betId, pass, onEvent = () => {}) {
+  const run = await loadRun(userId, runId);
+  if (!run) throw Object.assign(new Error('Run not found'), { statusCode: 404 });
+  if (!run.bets.some(b => b.bet_id === betId)) throw Object.assign(new Error('Bet is not part of this run'), { statusCode: 404 });
+  const betDoc = await db.collection('bets').doc(betId).get();
+  if (!betDoc.exists || betDoc.data().user_id !== userId) throw Object.assign(new Error('Bet not found'), { statusCode: 404 });
+  const bet = docToObj(betDoc);
+
+  let request;
+  let handlers;
+  if (pass === 'research') {
+    request = buildResearchRequest(bet, await priorResearch(userId, betId, runId));
+    handlers = { get_quote: ({ ticker }) => getQuote(ticker) };
+  } else {
+    const research = run.briefings?.[betId]?.research?.text;
+    if (!research) throw Object.assign(new Error('The research pass has not been run for this bet'), { statusCode: 409 });
+    request = buildThesisRequest(bet, research);
+    handlers = { get_bet_position: () => getBetPosition(userId, betId) };
+  }
+
+  const result = stamp(await runAgent({ ...request, handlers, onEvent }));
+  await runs().doc(runId).update({
+    [`briefings.${betId}.${pass}`]: result,
+    updated_at: new Date().toISOString(),
+  });
+  return result;
+}
+
+async function portfolioView(userId, runId, onEvent = () => {}) {
+  const run = await loadRun(userId, runId);
+  if (!run) throw Object.assign(new Error('Run not found'), { statusCode: 404 });
+  const result = stamp(await runAgent({
+    ...buildPortfolioRequest(run),
+    handlers: {
+      get_portfolio_exposure: () => getPortfolioExposure(userId),
+      get_ips: () => getIps(userId),
+    },
+    onEvent,
+  }));
+  await runs().doc(runId).update({ portfolio: result, updated_at: new Date().toISOString() });
+  return result;
+}
+
+async function chat(userId, runId, query, onEvent = () => {}) {
+  const run = await loadRun(userId, runId);
+  if (!run) throw Object.assign(new Error('Run not found'), { statusCode: 404 });
+  const betIds = new Set(run.bets.map(b => b.bet_id));
+  const result = await runAgent({
+    ...buildChatRequest(run, query),
+    handlers: {
+      get_quote: ({ ticker }) => getQuote(ticker),
+      get_bet_position: ({ bet_id: betId }) => (betIds.has(betId) ? getBetPosition(userId, betId) : { error: 'Unknown bet id' }),
+      get_portfolio_exposure: () => getPortfolioExposure(userId),
+      get_ips: () => getIps(userId),
+    },
+    onEvent,
+  });
+  const now = new Date().toISOString();
+  await runs().doc(runId).update({
+    chat: [
+      ...(run.chat || []),
+      { role: 'user', content: query, created_at: now },
+      { role: 'assistant', content: result.text, sources: result.sources.slice(0, 30), created_at: new Date().toISOString() },
+    ],
+    updated_at: new Date().toISOString(),
+  });
+  return { text: result.text, sources: result.sources };
+}
+
+module.exports = {
+  isConfigured,
+  createRun, listRuns, loadRun, deleteRun, analysableBets,
+  briefBet, portfolioView, chat,
+  // exported for tests
+  blindView, buildResearchRequest, buildThesisRequest, buildPortfolioRequest, buildChatRequest,
+  getQuote, getBetPosition, getPortfolioExposure, getIps, trimToBriefing, runAgent, setClientForTests,
+  RESEARCH_HEADINGS, THESIS_HEADING, MODEL,
+};

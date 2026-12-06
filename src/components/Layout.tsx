@@ -13,6 +13,7 @@ import {
   ClipboardList,
   List,
   Layers,
+  Radar,
   DollarSign,
   CreditCard,
   PiggyBank,
@@ -56,7 +57,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
     }
 
     // Investing routes
-    if (path.startsWith('/research') || path.startsWith('/ideas') || path.startsWith('/portfolio') || path.startsWith('/holdings') || path.startsWith('/bets') || path.startsWith('/options') || path.startsWith('/trades') || path.startsWith('/ips') || path.startsWith('/account-snapshot') || path === '/investing-settings' || path === '/') {
+    if (path.startsWith('/research') || path.startsWith('/ideas') || path.startsWith('/portfolio') || path.startsWith('/holdings') || path.startsWith('/bets') || path.startsWith('/options') || path.startsWith('/analyst') || path.startsWith('/trades') || path.startsWith('/ips') || path.startsWith('/account-snapshot') || path === '/investing-settings' || path === '/') {
       localStorage.setItem('lastActiveSection', 'investing');
       return 'investing';
     }
@@ -133,6 +134,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
     { path: '/holdings', icon: List, label: 'Holdings' },
     { path: '/bets', icon: Target, label: 'Bets' },
     { path: '/options', icon: Layers, label: 'Options' },
+    { path: '/analyst', icon: Radar, label: 'Analyst' },
     { path: '/trades', icon: FileText, label: 'Trade Journal' },
     { path: '/ips', icon: ClipboardList, label: 'Investment Policy' },
     { path: '/account-snapshot', icon: Wallet, label: 'Account Snapshot' },

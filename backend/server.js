@@ -70,6 +70,7 @@ app.use('/api/reports', require('./routes/reports'));
 app.use('/api/finance-chat', require('./routes/financeChat'));
 app.use('/api/assistant', require('./routes/assistant'));
 app.use('/api/planning', require('./routes/planning'));
+app.use('/api/analyst', require('./routes/analyst'));
 app.use('/api/quarter-reviews', require('./routes/quarterReviews'));
 app.use('/api/bets', require('./routes/bets'));
 app.use('/api/options', require('./routes/options'));

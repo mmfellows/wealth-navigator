@@ -175,18 +175,24 @@ async function ensureCore(userId) {
   await require('../routes/bets').ensureSyntheticCoreBet(userId);
 }
 
+const isIdleCash = (h) => !h.is_retirement && ((h.type || '').toLowerCase() === 'cash' || (h.ticker || '').startsWith('CUR:'));
+
 // One bet's position as the Bets page shows it.
 async function getBetPosition(userId, betId) {
   await ensureCore(userId);
-  const { buckets, totals } = await computeByBet(userId);
+  const { buckets } = await computeByBet(userId);
   const bucket = buckets.find(b => b.bet.id === betId);
   if (!bucket) return { held: false, note: 'No holdings are currently bucketed into this bet.' };
-  const nonCore = buckets.filter(b => b.bet.type !== 'Core').reduce((s, b) => s + b.current_value, 0);
+  // Weights use the same footing as getPortfolioExposure: idle brokerage
+  // cash outside retirement accounts is cash, not an investment.
+  const investedIn = (b) => b.holdings.filter(h => !isIdleCash(h)).reduce((s, h) => s + (h.current_value || 0), 0);
+  const invested = buckets.reduce((s, b) => s + investedIn(b), 0);
+  const nonCore = buckets.filter(b => b.bet.type !== 'Core').reduce((s, b) => s + investedIn(b), 0);
   const basisComplete = bucket.holdings.every(h => h.cost_basis_total != null);
   return {
     held: bucket.holdings.length > 0,
     current_value: round(bucket.current_value),
-    pct_of_all_investments: totals.current_value > 0 ? round((bucket.current_value / totals.current_value) * 100, 1) : null,
+    pct_of_invested_total: invested > 0 ? round((bucket.current_value / invested) * 100, 1) : null,
     pct_of_investments_outside_retirement: nonCore > 0 ? round((bucket.current_value / nonCore) * 100, 1) : null,
     cost_basis: round(bucket.cost_basis),
     cost_basis_complete: basisComplete,
@@ -212,7 +218,6 @@ async function getBetPosition(userId, betId) {
 async function getPortfolioExposure(userId) {
   await ensureCore(userId);
   const [snapshot, byBet] = await Promise.all([computeSnapshot(userId), computeByBet(userId)]);
-  const isIdleCash = (h) => !h.is_retirement && ((h.type || '').toLowerCase() === 'cash' || (h.ticker || '').startsWith('CUR:'));
   const buckets = byBet.buckets.map(b => {
     const holdings = b.holdings.filter(h => !isIdleCash(h));
     return { bet: b.bet, holdings, value: holdings.reduce((s, h) => s + (h.current_value || 0), 0) };

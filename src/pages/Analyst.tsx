@@ -93,7 +93,7 @@ function activityLabel(name: string, detail: string | null): string {
     case 'get_bet_position': return 'Reading your position…';
     case 'get_portfolio_exposure': return 'Reading your portfolio exposure…';
     case 'get_ips': return 'Reading your investment policy…';
-    default: return 'Sifting through results…';
+    default: return 'Researching…';
   }
 }
 

@@ -175,12 +175,15 @@ const SECRET_BET = {
       const bets = await analyst.analysableBets(userId);
       assert.ok(bets.length > 0, 'user has no analysable bets');
       const { buckets } = await computeByBet(userId);
+      const exposure = await analyst.getPortfolioExposure(userId);
       for (const bet of bets) {
         const position = await analyst.getBetPosition(userId, bet.id);
         const bucket = buckets.find(b => b.bet.id === bet.id);
         if (!bucket) { assert.equal(position.held, false); continue; }
         assert.equal(position.current_value, Math.round(bucket.current_value * 100) / 100, bet.name);
         assert.equal(position.holdings.length, bucket.holdings.length, bet.name);
+        const inExposure = exposure.buckets.find(b => b.name === bet.name);
+        if (inExposure) assert.equal(position.pct_of_invested_total, inExposure.pct_of_invested_total, `${bet.name}: weight differs between the two tools`);
       }
       console.log(`  ${bets.length} bets checked`);
     });

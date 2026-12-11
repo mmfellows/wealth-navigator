@@ -41,9 +41,50 @@ function cleanTargets(bet, input) {
   return out;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// An option trade as a plan row shows it: what was sold, what it ties up,
+// and where the share price sits against the strike. There is no live
+// option quote; "how it is doing" is the share price against the strike
+// and the time left. Pure.
+function optionView(trade, price, todayIso = new Date().toISOString().slice(0, 10)) {
+  const isPut = trade.strategy === 'cash_secured_put';
+  const shares = 100 * (trade.contracts || 0);
+  const days = trade.expiration ? Math.round((Date.parse(`${trade.expiration.slice(0, 10)}T00:00:00Z`) - Date.parse(`${todayIso}T00:00:00Z`)) / DAY_MS) : null;
+  const inTheMoney = price == null ? null : (isPut ? price < trade.strike : price > trade.strike);
+  return {
+    id: trade.id,
+    strategy: trade.strategy,
+    status: trade.status,
+    contracts: trade.contracts,
+    strike: trade.strike,
+    premium: trade.premium,
+    premium_total: round((trade.premium || 0) * shares),
+    expiration: trade.expiration ? trade.expiration.slice(0, 10) : null,
+    days_to_expiry: days,
+    expired: days != null && days < 0,
+    // Cash a put ties up; what it would cost if assigned.
+    collateral: isPut ? round((trade.strike || 0) * shares) : 0,
+    // What assignment would cost per share once the premium is counted.
+    net_cost_per_share: isPut ? round((trade.strike || 0) - (trade.premium || 0)) : null,
+    price_vs_strike_pct: price != null && trade.strike ? round((price / trade.strike - 1) * 100, 1) : null,
+    in_the_money: inTheMoney,
+  };
+}
+
+// Where a ticker is on its way into the portfolio. Pure.
+function stageOf(row) {
+  if (row.target > 0 && row.remaining === 0) return 'filled';
+  if (row.options.some(o => o.strategy === 'cash_secured_put' && o.status === 'open')) return 'put_open';
+  if (row.options.some(o => o.strategy === 'cash_secured_put' && o.status === 'planned')) return 'put_planned';
+  if (row.bought > 0) return 'partly_bought';
+  return 'waiting';
+}
+
 // One row per ticker in the basket for one portfolio. Pure: `holdings` are
-// that portfolio's holdings bucketed into this bet, `prices` a ticker map.
-function planRows(bet, portfolioPlan, holdings, prices) {
+// that portfolio's holdings bucketed into this bet, `prices` a ticker map,
+// `trades` that portfolio's open and planned option trades.
+function planRows(bet, portfolioPlan, holdings, prices, trades = []) {
   return (bet.tickers || []).map((ticker) => {
     const mine = (holdings || []).filter(h => h.ticker === ticker);
     const shares = mine.reduce((s, h) => s + (h.quantity || 0), 0);
@@ -56,7 +97,11 @@ function planRows(bet, portfolioPlan, holdings, prices) {
     const entry = planned?.entry ?? null;
     const price = prices?.[ticker] ?? (shares > 0 && value > 0 ? value / shares : null);
     const remaining = Math.max(0, target - bought);
-    return {
+    const options = trades.filter(t => t.underlying === ticker).map(t => optionView(t, price));
+    // Cash already promised to open or planned puts on this ticker: money
+    // that will buy the shares if the puts are assigned.
+    const pledged = options.filter(o => o.strategy === 'cash_secured_put').reduce((s, o) => s + o.collateral, 0);
+    const row = {
       ticker,
       target: round(target),
       entry,
@@ -70,8 +115,26 @@ function planRows(bet, portfolioPlan, holdings, prices) {
       // Negative when the price is under the entry price (in the buy zone).
       pct_from_entry: entry && price ? round((price / entry - 1) * 100, 1) : null,
       at_or_below_entry: Boolean(entry && price && price <= entry),
+      options,
+      pledged_to_puts: round(pledged),
+      // What is left of the target once the puts' cash is counted.
+      remaining_after_puts: round(Math.max(0, remaining - pledged)),
     };
+    return { ...row, stage: stageOf(row) };
   });
+}
+
+// Open and planned option trades, grouped by portfolio id.
+async function openOptionTrades(userId) {
+  const snap = await db.collection('option_trades').where('user_id', '==', userId).get();
+  const byPortfolio = new Map();
+  for (const doc of snap.docs) {
+    const t = docToObj(doc);
+    if (t.status === 'closed') continue;
+    const key = t.portfolio_id || portfolios.MINE;
+    byPortfolio.set(key, [...(byPortfolio.get(key) || []), t]);
+  }
+  return byPortfolio;
 }
 
 async function pricesFor(tickers) {
@@ -99,9 +162,9 @@ async function holdingsByPortfolio(userId) {
 
 // The plan for one bet in every portfolio: [{ portfolio, rows, totals }].
 async function planForBet(userId, bet) {
-  const [views, prices] = await Promise.all([holdingsByPortfolio(userId), pricesFor(bet.tickers || [])]);
+  const [views, prices, trades] = await Promise.all([holdingsByPortfolio(userId), pricesFor(bet.tickers || []), openOptionTrades(userId)]);
   return views.map(({ portfolio, holdingsFor }) => {
-    const rows = planRows(bet, bet.plan?.[portfolio.id], holdingsFor(bet.id), prices);
+    const rows = planRows(bet, bet.plan?.[portfolio.id], holdingsFor(bet.id), prices, trades.get(portfolio.id) || []);
     return {
       portfolio,
       rows,
@@ -155,18 +218,21 @@ async function syncStatuses(userId) {
 // price first; then basket tickers that have no target anywhere.
 async function buyList(userId) {
   const bets = openBets(await loadBets(userId));
-  const [views, prices] = await Promise.all([
+  const [views, prices, trades] = await Promise.all([
     holdingsByPortfolio(userId),
     pricesFor(bets.flatMap(b => b.tickers || [])),
+    openOptionTrades(userId),
   ]);
   const rows = [];
   const unplanned = [];
   for (const bet of bets) {
     const planned = new Set();
     for (const { portfolio, holdingsFor } of views) {
-      for (const row of planRows(bet, bet.plan?.[portfolio.id], holdingsFor(bet.id), prices)) {
-        if (row.target > 0 || row.entry != null) planned.add(row.ticker);
-        if (row.remaining > 0) {
+      for (const row of planRows(bet, bet.plan?.[portfolio.id], holdingsFor(bet.id), prices, trades.get(portfolio.id) || [])) {
+        if (row.target > 0 || row.entry != null || row.options.length > 0) planned.add(row.ticker);
+        // On the list while there is money still to deploy, or an option
+        // in play that needs watching.
+        if (row.remaining > 0 || row.options.length > 0) {
           rows.push({ ...row, bet_id: bet.id, bet_name: bet.name, bet_theme: bet.theme || '', portfolio_id: portfolio.id, portfolio_name: portfolio.name });
         }
       }
@@ -195,5 +261,5 @@ async function betForTicker(userId, ticker) {
 }
 
 module.exports = {
-  cleanTargets, planRows, planForBet, savePlan, syncStatuses, buyList, betForTicker,
+  cleanTargets, planRows, optionView, stageOf, planForBet, savePlan, syncStatuses, buyList, betForTicker,
 };

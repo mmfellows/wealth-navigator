@@ -12,7 +12,10 @@ const { db, docToObj } = require('../services/database');
 const { optionalAuth } = require('../middleware/auth');
 const stockService = require('../services/stockService');
 
-const { belongsTo } = require('../services/portfolios');
+const portfolios = require('../services/portfolios');
+const buyPlan = require('../services/buyPlan');
+
+const { belongsTo } = portfolios;
 
 const router = express.Router();
 
@@ -58,8 +61,10 @@ router.get('/', optionalAuth, async (req, res) => {
     if (tickers.length > 0) {
       try { prices = await stockService.getMultiplePrices(tickers); } catch { /* best effort */ }
     }
+    const names = new Map((await portfolios.list(userId)).map(p => [p.id, p.name]));
     for (const t of trades) {
       t.underlying_price = prices[t.underlying] ?? null;
+      t.portfolio_name = names.get(t.portfolio_id || portfolios.MINE) || 'Mine';
     }
 
     res.json({ trades });
@@ -119,6 +124,8 @@ router.get('/coverage', optionalAuth, async (req, res) => {
     const committedShares = {};
     for (const doc of openTrades.docs) {
       const t = doc.data();
+      // Trades in a managed portfolio are backed by that portfolio's cash.
+      if (t.portfolio_id) continue;
       if (t.strategy === 'cash_secured_put') {
         pledgedCash += (t.strike || 0) * 100 * (t.contracts || 0);
       } else if (t.strategy === 'covered_call') {
@@ -146,9 +153,24 @@ router.post('/', optionalAuth, async (req, res) => {
     const { errors, underlying, contracts, strike, premium, status } = validateTrade(req.body);
     if (errors.length) return res.status(400).json({ error: errors.join('; ') });
 
+    // Whose money backs the trade: the user's own, or a managed portfolio.
+    const portfolio = await portfolios.get(userId, req.body.portfolio_id);
+    if (!portfolio) return res.status(404).json({ error: 'Portfolio not found' });
+
+    // A put is a way into a stock, so like any buy it has to belong to a
+    // bet: the underlying must be in an open bet's basket. Covered calls
+    // are written on shares already held and are not restricted.
+    let bet = null;
+    if (req.body.strategy === 'cash_secured_put') {
+      bet = await buyPlan.betForTicker(userId, underlying);
+      if (!bet) return res.status(409).json({ error: `${underlying} is not in any open bet. Add it to a bet's basket first, then sell the put.` });
+    }
+
     const now = new Date().toISOString();
     const trade = {
       user_id: userId,
+      portfolio_id: portfolio.is_default ? null : portfolio.id,
+      bet_id: bet ? bet.id : null,
       underlying,
       strategy: req.body.strategy,
       contracts,
@@ -193,6 +215,14 @@ router.put('/:id', optionalAuth, async (req, res) => {
       if (req.body[key] !== undefined) updates[key] = req.body[key];
     }
     if (updates.underlying) updates.underlying = String(updates.underlying).toUpperCase().trim();
+    // Editing must not move a put onto a ticker that no bet explains.
+    const nextStrategy = updates.strategy || doc.data().strategy;
+    const nextUnderlying = updates.underlying || doc.data().underlying;
+    if (nextStrategy === 'cash_secured_put' && (updates.underlying || updates.strategy)) {
+      const bet = await buyPlan.betForTicker(userId, nextUnderlying);
+      if (!bet) return res.status(409).json({ error: `${nextUnderlying} is not in any open bet. Add it to a bet's basket first.` });
+      updates.bet_id = bet.id;
+    }
     if (updates.status && !['planned', 'open'].includes(updates.status)) {
       return res.status(400).json({ error: 'Use POST /:id/close to close a trade' });
     }
@@ -231,15 +261,37 @@ router.post('/:id/close', optionalAuth, async (req, res) => {
       return res.status(400).json({ error: 'Trade is already closed' });
     }
 
+    const closedOn = close_date || new Date().toISOString().slice(0, 10);
     await ref.update({
       status: 'closed',
       close_method: method,
       close_price: method === 'bought_back' ? Number(close_price) : null,
-      close_date: close_date || new Date().toISOString().slice(0, 10),
+      close_date: closedOn,
       updated_at: new Date().toISOString(),
     });
+
+    // An assigned put in a managed portfolio is a purchase at the strike:
+    // record it, so the position and the cash follow without a second step.
+    // The user's own assignments arrive through their linked account.
+    const trade = doc.data();
+    let recorded = null;
+    if (method === 'assigned' && trade.strategy === 'cash_secured_put' && trade.portfolio_id) {
+      try {
+        recorded = await portfolios.recordBuy(userId, trade.portfolio_id, {
+          ticker: trade.underlying, shares: 100 * trade.contracts, price: trade.strike, date: closedOn,
+        }, {
+          lookup: async (ticker) => ({ name: await stockService.getCompanyName(ticker).catch(() => ticker), price: await stockService.getStockPrice(ticker).catch(() => null) }),
+          betFor: (ticker) => buyPlan.betForTicker(userId, ticker),
+        });
+        await buyPlan.syncStatuses(userId);
+      } catch (err) {
+        console.error('Recording the assigned shares failed:', err);
+        const updated = await ref.get();
+        return res.json({ ...docToObj(updated), shares_recorded: false, shares_error: err.statusCode ? err.message : 'The shares could not be recorded. Record the buy from the bet.' });
+      }
+    }
     const updated = await ref.get();
-    res.json(docToObj(updated));
+    res.json({ ...docToObj(updated), shares_recorded: Boolean(recorded) });
   } catch (error) {
     console.error('Error closing option trade:', error);
     res.status(500).json({ error: 'Failed to close option trade' });

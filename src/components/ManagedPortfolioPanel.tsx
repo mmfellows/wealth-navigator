@@ -135,13 +135,16 @@ export const ManagedPortfolioPanel: React.FC<{
         <div>
           <div className="text-xs uppercase tracking-wide text-ever-dim">Uninvested</div>
           <div className="mt-1 text-2xl font-bold text-ever-ink">{fmtUSD(portfolio.cash)}</div>
+          {portfolio.pledged_to_puts ? (
+            <div className="mt-0.5 text-[12.5px] text-ever-dim">{fmtUSD(portfolio.pledged_to_puts)} of it is behind puts · {fmtUSD(portfolio.free_cash)} free</div>
+          ) : null}
         </div>
       </div>
       {portfolio.over_by > 0 && (
         <p className="mt-2 text-sm text-ever-orange">The positions cost {fmtUSD(portfolio.over_by)} more than the amount to invest. Raise the amount if more was put in.</p>
       )}
       <p className="mt-3 text-[12.5px] text-ever-dim">
-        Uninvested is worked out: the amount to invest less what the positions cost. To record a purchase, open the bet it belongs to and use
+        Uninvested is worked out: the amount to invest{portfolio.option_income ? `, plus ${fmtUSD(portfolio.option_income)} of option premium,` : ''} less what the positions cost. To record a purchase, open the bet it belongs to and use
         “Record a buy” in its basket, or start from the <Link to="/ideas" className="text-ever-teal hover:underline">buy list</Link>.
       </p>
 

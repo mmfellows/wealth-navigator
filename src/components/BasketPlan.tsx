@@ -10,6 +10,43 @@ import { TickerChart, TrendLine, useTechnicals } from './TickerChart';
 // where the price sits against the entry price. Buys in a managed portfolio
 // are recorded here; the user's own fill in from linked accounts.
 
+export interface PlanOption {
+  id: string;
+  strategy: 'cash_secured_put' | 'covered_call';
+  status: 'planned' | 'open';
+  contracts: number;
+  strike: number;
+  premium: number;
+  premium_total: number;
+  expiration: string | null;
+  days_to_expiry: number | null;
+  expired: boolean;
+  collateral: number;
+  net_cost_per_share: number | null;
+  price_vs_strike_pct: number | null;
+  in_the_money: boolean | null;
+}
+
+export type Stage = 'filled' | 'put_open' | 'put_planned' | 'partly_bought' | 'waiting';
+
+export const STAGE_LABEL: Record<Stage, string> = {
+  filled: 'In: target filled',
+  put_open: 'Put sold: waiting on it',
+  put_planned: 'Put planned',
+  partly_bought: 'Partly in',
+  waiting: 'Waiting for an entry',
+};
+
+const dayMonth = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'no date');
+
+/** A put or call in words: what was sold, how long is left, where the price sits. */
+export function describeOption(o: PlanOption): string {
+  const kind = o.strategy === 'cash_secured_put' ? 'put' : 'covered call';
+  const when = o.days_to_expiry == null ? '' : o.expired ? ' · past expiry: mark what happened' : ` · ${o.days_to_expiry} day${o.days_to_expiry === 1 ? '' : 's'} left`;
+  const where = o.price_vs_strike_pct == null ? '' : ` · price ${Math.abs(o.price_vs_strike_pct)}% ${o.price_vs_strike_pct >= 0 ? 'above' : 'below'} the strike${o.in_the_money ? ' (in the money)' : ''}`;
+  return `${o.status === 'planned' ? 'Planned' : 'Sold'} ${o.contracts} ${kind}${o.contracts === 1 ? '' : 's'} at a $${o.strike} strike, expiring ${dayMonth(o.expiration)}${when}${where}`;
+}
+
 export interface PlanRow {
   ticker: string;
   target: number;
@@ -23,6 +60,10 @@ export interface PlanRow {
   shares_to_buy: number | null;
   pct_from_entry: number | null;
   at_or_below_entry: boolean;
+  options: PlanOption[];
+  pledged_to_puts: number;
+  remaining_after_puts: number;
+  stage: Stage;
 }
 
 export interface PortfolioPlan {
@@ -63,6 +104,8 @@ export const BasketPlan: React.FC<{
   const [saving, setSaving] = useState(false);
   const [buying, setBuying] = useState<string | null>(null);
   const [buy, setBuy] = useState({ shares: '', price: '', date: today() });
+  const [putFor, setPutFor] = useState<string | null>(null);
+  const [put, setPut] = useState({ contracts: '1', strike: '', premium: '', expiration: '', sold: true });
   const technicals = useTechnicals(betId);
   // Charts start open for a small basket and closed for a long one.
   const [charts, setCharts] = useState<Set<string> | null>(null);
@@ -121,6 +164,67 @@ export const BasketPlan: React.FC<{
 
   const buyCost = (Number(buy.shares) || 0) * (parseMoney(buy.price) || 0);
 
+  const startPut = (row: PlanRow) => {
+    setEditing(false);
+    setBuying(null);
+    setPut({ contracts: '1', strike: row.entry != null ? String(row.entry) : '', premium: '', expiration: '', sold: true });
+    setPutFor(row.ticker);
+  };
+
+  const savePut = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!putFor) return;
+    setSaving(true);
+    try {
+      await send('/api/options', 'POST', {
+        underlying: putFor, strategy: 'cash_secured_put', portfolio_id: plan.portfolio.id,
+        contracts: Number(put.contracts), strike: parseMoney(put.strike), premium: parseMoney(put.premium) ?? 0,
+        expiration: put.expiration, status: put.sold ? 'open' : 'planned',
+      });
+      toast.success(`${put.sold ? 'Recorded' : 'Planned'} the ${putFor} put in ${plan.portfolio.name}`);
+      setPutFor(null);
+      await onChanged();
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // What happened to an option: it expired, was assigned, was bought back,
+  // or (for a planned one) it was sold or dropped.
+  const resolveOption = async (o: PlanOption, action: 'expired' | 'assigned' | 'bought_back' | 'sold' | 'delete') => {
+    let body: object = { method: action };
+    if (action === 'bought_back') {
+      const paid = window.prompt('Price paid per share to buy it back?');
+      if (paid === null) return;
+      const price = parseMoney(paid);
+      if (price === null || price < 0) { toast.error('Enter the price paid per share.'); return; }
+      body = { method: action, close_price: price };
+    }
+    if (action === 'delete' && !window.confirm('Remove this planned put?')) return;
+    setSaving(true);
+    try {
+      if (action === 'sold') await send(`/api/options/${o.id}`, 'PUT', { status: 'open' });
+      else if (action === 'delete') await send(`/api/options/${o.id}`, 'DELETE', {});
+      else {
+        const result = await send(`/api/options/${o.id}/close`, 'POST', body);
+        if (action === 'assigned') {
+          if (result?.shares_recorded) toast.success(`Assigned: ${100 * o.contracts} shares recorded at $${o.strike} in ${plan.portfolio.name}`);
+          else if (result?.shares_error) toast.error(result.shares_error);
+          else toast.success('Marked as assigned. The shares will arrive from your linked account.');
+        }
+      }
+      await onChanged();
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const putCollateral = (Number(put.contracts) || 0) * 100 * (parseMoney(put.strike) || 0);
+  const putPremium = (Number(put.contracts) || 0) * 100 * (parseMoney(put.premium) || 0);
+
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -169,7 +273,7 @@ export const BasketPlan: React.FC<{
                 {!editing && (
                   <div className="text-right text-[12.5px] text-ever-dim">
                     {row.target > 0 ? (
-                      <><span className="text-ever-ink">{fmtUSD(row.bought)}</span> of {fmtUSD(row.target)}{row.remaining > 0 && row.shares_to_buy ? ` · about ${Math.floor(row.shares_to_buy).toLocaleString()} shares to go` : row.remaining === 0 ? ' · filled' : ''}</>
+                      <><span className="text-ever-ink">{fmtUSD(row.bought)}</span> of {fmtUSD(row.target)}{row.pledged_to_puts > 0 ? ` · ${fmtUSD(row.pledged_to_puts)} behind puts` : ''}{row.remaining > 0 && row.shares_to_buy ? ` · about ${Math.floor(row.shares_to_buy).toLocaleString()} shares to go` : row.remaining === 0 ? ' · filled' : ''}</>
                     ) : row.shares_held > 0 ? (
                       <><span className="text-ever-ink">{fmtUSD(row.value)}</span> held · no target</>
                     ) : 'No target'}
@@ -212,8 +316,72 @@ export const BasketPlan: React.FC<{
                 <RoleEditor value={roles[row.ticker] || ''} onSave={text => onSaveRole(row.ticker, text)} />
               </div>
 
-              {!editing && managed && buying !== row.ticker && (
-                <button onClick={() => startBuy(row)} className="mt-2 text-[12.5px] text-ever-teal hover:underline">Record a buy</button>
+              {row.options.map(o => (
+                <div key={o.id} className="mt-2 rounded-[10px] border border-ever-line px-3 py-2">
+                  <div className="text-[13px] text-ever-ink">{describeOption(o)}</div>
+                  {o.strategy === 'cash_secured_put' && (
+                    <div className="mt-0.5 text-[12.5px] text-ever-dim">
+                      {fmtUSD(o.premium_total)} premium · ties up {fmtUSD(o.collateral)} · if assigned you own {100 * o.contracts} shares at a net {price(o.net_cost_per_share)}
+                    </div>
+                  )}
+                  <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[12.5px]">
+                    {o.status === 'planned' ? (
+                      <>
+                        <button disabled={saving} onClick={() => resolveOption(o, 'sold')} className="text-ever-teal hover:underline">I sold it</button>
+                        <button disabled={saving} onClick={() => resolveOption(o, 'delete')} className="text-ever-dim hover:text-ever-neg">Remove</button>
+                      </>
+                    ) : (
+                      <>
+                        <button disabled={saving} onClick={() => resolveOption(o, 'expired')} className="text-ever-teal hover:underline">It expired</button>
+                        <button disabled={saving} onClick={() => resolveOption(o, 'assigned')} className="text-ever-teal hover:underline">I was assigned</button>
+                        <button disabled={saving} onClick={() => resolveOption(o, 'bought_back')} className="text-ever-teal hover:underline">I bought it back</button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              ))}
+
+              {!editing && buying !== row.ticker && putFor !== row.ticker && (
+                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12.5px]">
+                  {managed && <button onClick={() => { setPutFor(null); startBuy(row); }} className="text-ever-teal hover:underline">Record a buy</button>}
+                  <button onClick={() => startPut(row)} className="text-ever-teal hover:underline">Sell a put</button>
+                </div>
+              )}
+
+              {putFor === row.ticker && (
+                <form onSubmit={savePut} className="mt-3 rounded-[10px] border border-ever-line p-3">
+                  <div className="grid grid-cols-2 gap-3 sm:max-w-2xl sm:grid-cols-4">
+                    <label className="block">
+                      <span className="mb-1 block text-[12px] text-ever-dim">Contracts</span>
+                      <input required type="number" min="1" step="1" value={put.contracts} onChange={e => setPut({ ...put, contracts: e.target.value })} className={inputClass} />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-[12px] text-ever-dim">Strike ($)</span>
+                      <MoneyInput required value={put.strike} onChange={v => setPut({ ...put, strike: v })} className={inputClass} />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-[12px] text-ever-dim">Premium per share ($)</span>
+                      <MoneyInput required value={put.premium} onChange={v => setPut({ ...put, premium: v })} className={inputClass} />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-[12px] text-ever-dim">Expires</span>
+                      <input required type="date" value={put.expiration} onChange={e => setPut({ ...put, expiration: e.target.value })} className={inputClass} />
+                    </label>
+                  </div>
+                  <label className="mt-2 flex items-center gap-2 text-[12.5px] text-ever-dim">
+                    <input type="checkbox" checked={put.sold} onChange={e => setPut({ ...put, sold: e.target.checked })} className="accent-[var(--ever-lime)]" />
+                    I have already sold it (untick to save it as a plan)
+                  </label>
+                  <div className="mt-2 text-[12.5px] text-ever-dim">
+                    {putCollateral > 0
+                      ? <>Brings in {fmtUSD(putPremium)} and ties up {fmtUSD(putCollateral)} of {plan.portfolio.name}'s cash until it expires or is assigned.</>
+                      : <>A cash-secured put on {row.ticker} in {plan.portfolio.name}. Each contract covers 100 shares.</>}
+                  </div>
+                  <div className="mt-2.5 flex gap-2">
+                    <Button type="submit" disabled={saving} className="px-3 py-1.5 text-[13px]">{saving ? 'Saving…' : put.sold ? 'Record put' : 'Save plan'}</Button>
+                    <Button type="button" variant="ghost" onClick={() => setPutFor(null)} disabled={saving} className="px-3 py-1.5 text-[13px]">Cancel</Button>
+                  </div>
+                </form>
               )}
               {!editing && !managed && row.shares_held === 0 && row.target > 0 && (
                 <div className="mt-2 text-[12px] text-ever-faint">Fills in from your linked accounts after you buy.</div>

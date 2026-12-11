@@ -5,6 +5,7 @@ import { Card, Label, fmtUSD, toast } from '../components/ui';
 import { cn } from '../lib/cn';
 import { ChevronDown, ChevronRight, Loader2, RefreshCw } from 'lucide-react';
 import { RsiReading, TickerChart, useTechnicals } from '../components/TickerChart';
+import { describeOption, PlanOption, Stage, STAGE_LABEL } from '../components/BasketPlan';
 
 // The buy list: everything still to buy, built from the bets. A ticker is
 // here because a bet's basket holds it and its target is not yet filled;
@@ -26,6 +27,9 @@ interface Row {
   shares_to_buy: number | null;
   pct_from_entry: number | null;
   at_or_below_entry: boolean;
+  options: PlanOption[];
+  pledged_to_puts: number;
+  stage: Stage;
 }
 
 interface BuyListData {
@@ -118,7 +122,7 @@ const BuyList: React.FC = () => {
         <>
           <Card>
             <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-[16px] font-semibold tracking-tight text-ever-ink">Still to buy</h2>
+              <h2 className="text-[16px] font-semibold tracking-tight text-ever-ink">Getting into position</h2>
               {rows.length > 0 && (
                 <span className="font-mono text-[11px] text-ever-dim">
                   {fmtUSD(remaining)} to deploy · {inZone} at or below entry
@@ -127,7 +131,7 @@ const BuyList: React.FC = () => {
             </div>
             {rows.length === 0 ? (
               <p className="text-sm text-ever-dim">
-                Nothing waiting. Open a bet and set targets in its basket; anything not yet bought shows up here.
+                Nothing waiting. Open a bet and set targets in its basket; anything not yet bought, and any put you have sold, shows up here.
               </p>
             ) : (
               <div className="overflow-x-auto">
@@ -136,6 +140,7 @@ const BuyList: React.FC = () => {
                     <tr className="border-b border-ever-line text-left text-[12px] text-ever-dim">
                       <th className="py-1.5 pr-3 font-medium">Ticker</th>
                       <th className="py-1.5 pr-3 font-medium">Bet</th>
+                      <th className="py-1.5 pr-3 font-medium">Where it stands</th>
                       {several && <th className="py-1.5 pr-3 font-medium">Portfolio</th>}
                       <th className="py-1.5 pr-3 text-right font-medium">Price</th>
                       <th className="py-1.5 pr-3 text-right font-medium">Your entry</th>
@@ -165,6 +170,12 @@ const BuyList: React.FC = () => {
                           <Link to={`/bets/${r.bet_id}`} className="text-ever-teal hover:underline">{r.bet_name}</Link>
                           {r.bet_theme && <div className="text-[11.5px] text-ever-faint">{r.bet_theme}</div>}
                         </td>
+                        <td className="max-w-[16rem] py-2.5 pr-3">
+                          <div className="text-ever-ink">{STAGE_LABEL[r.stage]}</div>
+                          {r.options.map(o => (
+                            <div key={o.id} className="mt-0.5 text-[11.5px] leading-snug text-ever-dim">{describeOption(o)}</div>
+                          ))}
+                        </td>
                         {several && <td className="py-2.5 pr-3 text-ever-dim">{r.portfolio_name}</td>}
                         <td className="py-2.5 pr-3 text-right tabular-nums text-ever-ink">{price(r.price)}</td>
                         <td className="py-2.5 pr-3 text-right tabular-nums text-ever-dim">{price(r.entry)}</td>
@@ -187,7 +198,7 @@ const BuyList: React.FC = () => {
                       </tr>
                       {isOpen && (
                         <tr className="border-b border-ever-line/60">
-                          <td colSpan={several ? 11 : 10} className="px-1 py-3">
+                          <td colSpan={several ? 12 : 11} className="px-1 py-3">
                             <TickerChart tech={tech} entry={r.entry} loading={technicals === null} />
                           </td>
                         </tr>

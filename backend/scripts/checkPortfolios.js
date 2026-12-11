@@ -47,7 +47,11 @@ const throwsStatus = (fn, status) => {
   });
 
   await check('uninvested cash is the funded amount less what positions cost', () => {
-    assert.deepEqual(portfolios.view({ id: 'p', name: 'P', funded: 100000 }, 1500), { id: 'p', name: 'P', is_default: false, funded: 100000, invested_cost: 1500, cash: 98500, over_by: 0 });
+    assert.deepEqual(portfolios.view({ id: 'p', name: 'P', funded: 100000 }, 1500), { id: 'p', name: 'P', is_default: false, funded: 100000, invested_cost: 1500, option_income: 0, pledged_to_puts: 0, cash: 98500, free_cash: 98500, over_by: 0 });
+    // Premium taken in adds to cash; an open put ties some of it up.
+    const withPut = portfolios.view({ id: 'p', name: 'P', funded: 100000 }, 1500, { income: 120, pledged: 14000 });
+    assert.equal(withPut.cash, 98620);
+    assert.equal(withPut.free_cash, 84620);
     const over = portfolios.view({ id: 'p', name: 'P', funded: 1000 }, 1500);
     assert.equal(over.cash, 0);
     assert.equal(over.over_by, 500);
@@ -78,6 +82,32 @@ const throwsStatus = (fn, status) => {
     // No cost basis from the brokerage: progress falls back to current value, and the target is met.
     assert.equal(b.bought, 1500); assert.equal(b.bought_is_cost, false); assert.equal(b.remaining, 0); assert.equal(b.pct_from_entry, null);
     assert.equal(c.target, 0); assert.equal(c.remaining, 0); assert.equal(c.price, 7);
+  });
+
+  await check('a put on a plan row shows its collateral, days left and where the price sits against the strike', () => {
+    const buyPlan = require('../services/buyPlan');
+    const put = { id: 'o1', underlying: 'AAA', strategy: 'cash_secured_put', status: 'open', contracts: 2, strike: 20, premium: 0.6, expiration: '2026-12-31' };
+    const view = buyPlan.optionView(put, 22, '2026-12-11');
+    assert.equal(view.collateral, 4000);
+    assert.equal(view.premium_total, 120);
+    assert.equal(view.days_to_expiry, 20);
+    assert.equal(view.net_cost_per_share, 19.4);
+    assert.equal(view.price_vs_strike_pct, 10);
+    assert.equal(view.in_the_money, false);
+    assert.equal(buyPlan.optionView(put, 19, '2026-12-11').in_the_money, true);
+    assert.equal(buyPlan.optionView(put, 19, '2027-01-02').expired, true);
+
+    const bet = { tickers: ['AAA', 'BBB', 'CCC'] };
+    const plan = { AAA: { target: 5000, entry: 20 }, BBB: { target: 1000, entry: null }, CCC: { target: 500, entry: null } };
+    const holdings = [{ ticker: 'BBB', quantity: 5, current_value: 400, cost_basis_total: 400 }, { ticker: 'CCC', quantity: 5, current_value: 600, cost_basis_total: 500 }];
+    const [a, b, c] = buyPlan.planRows(bet, plan, holdings, { AAA: 22, BBB: 80, CCC: 120 }, [put, { ...put, id: 'o2', underlying: 'ZZZ' }]);
+    assert.equal(a.options.length, 1);
+    assert.equal(a.pledged_to_puts, 4000);
+    assert.equal(a.remaining_after_puts, 1000);
+    assert.equal(a.stage, 'put_open');
+    assert.equal(b.stage, 'partly_bought');
+    assert.equal(c.stage, 'filled');
+    assert.equal(buyPlan.planRows(bet, plan, [], { AAA: 22 }, [])[0].stage, 'waiting');
   });
 
   await check('targets must be for tickers in the basket', () => {

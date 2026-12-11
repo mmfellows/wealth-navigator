@@ -21,7 +21,7 @@ const { randomUUID } = require('crypto');
 const { db, docToObj } = require('./database');
 
 const MINE = 'mine';
-const MINE_PORTFOLIO = { id: MINE, name: 'Mine', is_default: true, funded: null, invested_cost: null, cash: null, over_by: 0 };
+const MINE_PORTFOLIO = { id: MINE, name: 'Mine', is_default: true, funded: null, invested_cost: null, option_income: null, pledged_to_puts: null, cash: null, free_cash: null, over_by: 0 };
 const TICKER_RE = /^[A-Z0-9.\-^=]{1,12}$/;
 
 const col = () => db.collection('portfolios');
@@ -45,27 +45,51 @@ async function costByPortfolio(userId) {
   return cost;
 }
 
+// Option money by managed portfolio: premium taken in (less anything paid
+// to buy an option back), and cash tied up behind open or planned puts.
+async function optionsByPortfolio(userId) {
+  const snap = await db.collection('option_trades').where('user_id', '==', userId).get();
+  const out = new Map();
+  for (const doc of snap.docs) {
+    const t = doc.data();
+    if (!t.portfolio_id) continue;
+    const entry = out.get(t.portfolio_id) || { income: 0, pledged: 0 };
+    const shares = 100 * (t.contracts || 0);
+    // Premium is received when the option is sold, not while it is planned.
+    if (t.status !== 'planned') entry.income += (t.premium || 0) * shares;
+    if (t.status === 'closed' && t.close_method === 'bought_back') entry.income -= (t.close_price || 0) * shares;
+    if (t.status !== 'closed' && t.strategy === 'cash_secured_put') entry.pledged += (t.strike || 0) * shares;
+    out.set(t.portfolio_id, entry);
+  }
+  return out;
+}
+
 // `funded` is the amount handed over to invest (older documents called it
-// cash). Uninvested cash is what is left after the positions' cost.
-function view(p, investedCost) {
+// cash). Uninvested cash is funded, plus option premium taken in, less what
+// the positions cost. Free cash is that less what open puts tie up.
+function view(p, investedCost, options = { income: 0, pledged: 0 }) {
   const funded = p.funded ?? p.cash ?? 0;
+  const available = funded + options.income - investedCost;
   return {
     id: p.id,
     name: p.name,
     is_default: false,
     funded: cents(funded),
     invested_cost: cents(investedCost),
-    cash: cents(Math.max(0, funded - investedCost)),
+    option_income: cents(options.income),
+    pledged_to_puts: cents(options.pledged),
+    cash: cents(Math.max(0, available)),
+    free_cash: cents(Math.max(0, available - options.pledged)),
     // More bought than was funded: the funded amount needs raising.
-    over_by: cents(Math.max(0, investedCost - funded)),
+    over_by: cents(Math.max(0, -available)),
   };
 }
 
 async function list(userId) {
-  const [snap, cost] = await Promise.all([col().where('user_id', '==', userId).get(), costByPortfolio(userId)]);
+  const [snap, cost, options] = await Promise.all([col().where('user_id', '==', userId).get(), costByPortfolio(userId), optionsByPortfolio(userId)]);
   const managed = snap.docs.map(docToObj)
     .sort((a, b) => (a.created_at || '').localeCompare(b.created_at || ''))
-    .map(p => view(p, cost.get(p.id) || 0));
+    .map(p => view(p, cost.get(p.id) || 0, options.get(p.id)));
   return [MINE_PORTFOLIO, ...managed];
 }
 
@@ -74,8 +98,8 @@ async function get(userId, id) {
   if (!id || id === MINE) return MINE_PORTFOLIO;
   const doc = await col().doc(String(id)).get();
   if (!doc.exists || doc.data().user_id !== userId) return null;
-  const cost = await costByPortfolio(userId);
-  return view(docToObj(doc), cost.get(doc.id) || 0);
+  const [cost, options] = await Promise.all([costByPortfolio(userId), optionsByPortfolio(userId)]);
+  return view(docToObj(doc), cost.get(doc.id) || 0, options.get(doc.id));
 }
 
 async function requireManaged(userId, id) {
@@ -132,6 +156,8 @@ async function positionDocs(userId, portfolioId) {
 // into the user's own.
 async function remove(userId, id) {
   const portfolio = await requireManaged(userId, id);
+  const trades = await db.collection('option_trades').where('user_id', '==', userId).get();
+  if (trades.docs.some(d => d.data().portfolio_id === portfolio.id)) throw fail(409, `"${portfolio.name}" has option trades recorded. Delete those first.`);
   const positions = await positionDocs(userId, portfolio.id);
   if (positions.length > 0) throw fail(409, `Remove the ${positions.length} position${positions.length === 1 ? '' : 's'} in "${portfolio.name}" first.`);
   await col().doc(portfolio.id).delete();

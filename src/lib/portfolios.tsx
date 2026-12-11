@@ -12,8 +12,14 @@ export interface PortfolioInfo {
   funded: number | null;
   /** Managed portfolios: what the positions cost. */
   invested_cost: number | null;
-  /** Managed portfolios: funded less invested cost. */
+  /** Managed portfolios: option premium taken in, net of buy-backs. */
+  option_income?: number | null;
+  /** Managed portfolios: cash tied up behind open or planned puts. */
+  pledged_to_puts?: number | null;
+  /** Managed portfolios: funded plus option income, less invested cost. */
   cash: number | null;
+  /** Managed portfolios: cash less what puts tie up. */
+  free_cash?: number | null;
   over_by: number;
 }
 

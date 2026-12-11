@@ -6,9 +6,11 @@ import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react';
 
 // Recent headlines for the tickers in your bets, grouped by bet: active
 // bets first and open, potential bets folded away and loaded when opened.
-// Headlines link to the publisher; the app does not summarise or judge them.
+// Which publishers appear follows the Research sources setting: by default
+// only company filings and company press releases. Headlines link to the
+// source; the app does not summarise or judge them.
 
-interface NewsItem { id: string; title: string; publisher: string; url: string; published_at: string | null; tickers: string[] }
+interface NewsItem { id: string; title: string; publisher: string; url: string; published_at: string | null; tickers: string[]; kind?: 'filing' | 'release' | 'news' }
 interface BetNewsGroup { bet: { id: string; name: string; theme: string; tickers: string[] }; items: NewsItem[] }
 
 function ago(iso: string | null): string {
@@ -90,7 +92,7 @@ const Section: React.FC<{ status: 'active' | 'planned'; title: string; empty: Re
                         <li key={item.id} className="px-3 py-2">
                           <a href={item.url} target="_blank" rel="noopener noreferrer" className="text-[13.5px] leading-snug text-ever-ink hover:underline">{item.title}</a>
                           <div className="mt-0.5 text-[12px] text-ever-dim">
-                            <span className="font-mono text-ever-ink">{item.tickers.join(' ')}</span> · {item.publisher} · {ago(item.published_at)}
+                            <span className="font-mono text-ever-ink">{item.tickers.join(' ')}</span> · {item.kind === 'release' ? `Company release via ${item.publisher}` : item.publisher} · {ago(item.published_at)}
                           </div>
                         </li>
                       ))}
@@ -110,7 +112,13 @@ const BetNews: React.FC = () => (
   <Card>
     <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
       <h2 className="text-[16px] font-semibold tracking-tight text-ever-ink">News on your bets</h2>
-      <span className="text-[12px] text-ever-dim">Headlines from Yahoo Finance, refreshed every 15 minutes</span>
+      <Link
+        to="/investing-settings"
+        onClick={() => { try { localStorage.setItem('investing_settings_tab', 'sources'); } catch { /* opens on the default tab */ } }}
+        className="text-[12.5px] text-ever-teal hover:underline"
+      >
+        Choose sources
+      </Link>
     </div>
     <Section status="active" title="Active bets" defaultOpen empty={<>No active bets. Make a bet active on the <Link to="/bets" className="text-ever-teal hover:underline">Bets</Link> page to follow it here.</>} />
     <Section status="planned" title="Potential bets" defaultOpen={false} empty="No potential bets." />

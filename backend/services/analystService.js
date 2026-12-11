@@ -23,6 +23,8 @@ const { computeSnapshot } = require('./snapshotService');
 const { computeByBet } = require('./portfolioByBet');
 const portfolios = require('./portfolios');
 const technicals = require('./technicals');
+const sources = require('./researchSources');
+const secFilings = require('./secFilings');
 
 const { MINE } = portfolios;
 
@@ -57,10 +59,10 @@ const RULES = `You are the portfolio analyst inside Wealth Navigator, a personal
 
 How to work:
 - Inform, never advise. Do not say or imply buy, sell, hold, add, trim or wait, and do not produce price targets or fair-value estimates of your own. Analyst ratings, consensus estimates and targets may be reported as attributed facts ("consensus EPS for FY26 is X, per Y").
-- Source every factual claim about the outside world with a markdown link to where you found it and the date of the source, like ([Reuters, 2026-11-30](https://...)). Use the publication or filing date, not today's date. If you could not find a source for something, leave it out or say plainly that you could not confirm it.
+- Source every factual claim about the outside world with a markdown link to where you found it and the date of the source, like ([company filing, 2026-11-30](https://...)). Use the publication or filing date, not today's date. If you could not find a source for something, leave it out or say plainly that you could not confirm it.
 - Keep facts and your own inferences apart. Mark an inference by starting the sentence with "Inference:" so the reader can weigh it differently from a sourced fact.
 - Hold favourable and unfavourable evidence to the same standard. Do not pad one side to balance the other: if the evidence is lopsided, the briefing should be too.
-- Prefer primary and recent sources: company filings and releases, regulators, central banks, exchange calendars, established financial press. Say when the freshest thing you found is old.
+- Use primary and recent sources: company filings and releases, regulators, central banks, official statistics. Each request says which sources you can reach; keep to them. Say when the freshest thing you found is old.
 - For dates of future events, give the date only if a source confirms it, and say "date not confirmed" otherwise. Do not estimate a date from past patterns without labelling it as an estimate.
 - Numbers about the investor's own holdings come only from the tools. Do not calculate position values, weights or returns yourself.
 - "Nothing material" is a complete and acceptable answer for any section. Do not invent items to fill one.
@@ -138,8 +140,19 @@ The investor is asking follow-up questions about an analysis run. The briefings 
 // Tools
 // ---------------------------------------------------------------------------
 
-const webSearch = (maxUses) => ({ type: 'web_search_20260209', name: 'web_search', max_uses: maxUses });
-const webFetch = (maxUses) => ({ type: 'web_fetch_20260209', name: 'web_fetch', max_uses: maxUses });
+// The source policy with nothing restricted, used when a caller passes none
+// (checks and scripts). Real passes always load the investor's policy.
+const OPEN_POLICY = { mode: 'open', allowed: null, blocked: null };
+
+// The investor's source policy for research on a set of tickers: their
+// setting, plus the companies' own sites where the SEC lists one. Uses the
+// tickers only, so it tells the blind pass nothing about the investor.
+async function sourcePolicy(userId, tickers = []) {
+  const settings = await sources.getSettings(userId);
+  if (settings.mode === 'open') return sources.policyFor(settings);
+  const filers = await Promise.all((tickers || []).slice(0, 12).map(t => secFilings.forTicker(String(t).toUpperCase()).catch(() => null)));
+  return sources.policyFor(settings, filers.map(f => f?.website).filter(Boolean));
+}
 
 const TICKER_RE = /^[A-Z0-9.\-^=]{1,12}$/;
 const round = (n, d = 2) => (n == null || !Number.isFinite(n) ? null : Math.round(n * 10 ** d) / 10 ** d);
@@ -525,10 +538,11 @@ function blindView(bet) {
 
 // `prior` is the previous research briefing for the same bet, which was
 // itself written blind, so passing it back keeps this pass blind.
-function buildResearchRequest(bet, prior = null) {
+function buildResearchRequest(bet, prior = null, policy = OPEN_POLICY) {
   const view = blindView(bet);
   const lines = [
     `Today is ${today()}.`,
+    sources.sourceNote(policy),
     `Position to research: ${view.tickers.join(', ')}.`,
     `Horizon: ${view.horizon}.`,
   ];
@@ -541,7 +555,7 @@ function buildResearchRequest(bet, prior = null) {
   return {
     system: RESEARCH_SYSTEM,
     messages: [{ role: 'user', content: lines.join('\n') }],
-    tools: [webSearch(8), webFetch(4), TOOL_DEFS.get_quote, TOOL_DEFS.get_technicals],
+    tools: [...sources.webTools(policy, { searches: 8, fetches: 4 }), TOOL_DEFS.get_quote, TOOL_DEFS.get_technicals],
     effort: 'medium',
   };
 }
@@ -552,9 +566,10 @@ const managedNote = (portfolio) => (portfolio && !portfolio.is_default
   ? `The position figures in this run are for the "${portfolio.name}" portfolio, which the investor manages for someone else. The thesis is the investor's; the money is not.`
   : null);
 
-function buildThesisRequest(bet, researchText, portfolio = null) {
+function buildThesisRequest(bet, researchText, portfolio = null, policy = OPEN_POLICY) {
   const content = [
     `Today is ${today()}.`,
+    sources.sourceNote(policy),
     `Bet: ${bet.name} (${(bet.tickers || []).join(', ')}), ${HORIZONS[bet.type] || bet.type}.`,
     ...(managedNote(portfolio) ? [managedNote(portfolio)] : []),
     '',
@@ -567,7 +582,7 @@ function buildThesisRequest(bet, researchText, portfolio = null) {
   return {
     system: THESIS_SYSTEM,
     messages: [{ role: 'user', content }],
-    tools: [TOOL_DEFS.get_bet_position, webSearch(3)],
+    tools: [TOOL_DEFS.get_bet_position, ...sources.webTools(policy, { searches: 3 })],
     effort: 'medium',
   };
 }
@@ -586,17 +601,17 @@ const runPortfolio = (run) => ({
   is_default: (run.portfolio_id || MINE) === MINE,
 });
 
-function buildPortfolioRequest(run) {
+function buildPortfolioRequest(run, policy = OPEN_POLICY) {
   const blocks = run.bets.map(bet => briefingBlock(bet, run.briefings?.[bet.bet_id]));
   return {
     system: PORTFOLIO_SYSTEM,
-    messages: [{ role: 'user', content: [`Today is ${today()}.`, ...(managedNote(runPortfolio(run)) ? [managedNote(runPortfolio(run))] : []), '', 'Briefings from this run:', '', ...blocks].join('\n') }],
-    tools: [TOOL_DEFS.get_portfolio_exposure, TOOL_DEFS.get_ips, webSearch(3)],
+    messages: [{ role: 'user', content: [`Today is ${today()}.`, sources.sourceNote(policy), ...(managedNote(runPortfolio(run)) ? [managedNote(runPortfolio(run))] : []), '', 'Briefings from this run:', '', ...blocks].join('\n') }],
+    tools: [TOOL_DEFS.get_portfolio_exposure, TOOL_DEFS.get_ips, ...sources.webTools(policy, { searches: 3 })],
     effort: 'medium',
   };
 }
 
-function buildChatRequest(run, query) {
+function buildChatRequest(run, query, policy = OPEN_POLICY) {
   const blocks = run.bets.map(bet => briefingBlock(bet, run.briefings?.[bet.bet_id]));
   const context = [
     `The run was started ${String(run.created_at).slice(0, 10)}.`,
@@ -610,8 +625,8 @@ function buildChatRequest(run, query) {
     .map(m => ({ role: m.role, content: m.content }));
   return {
     system: `${CHAT_SYSTEM}\n\n${context}`,
-    messages: [...history, { role: 'user', content: `Today is ${today()}.\n\n${query}` }],
-    tools: [webSearch(5), webFetch(3), TOOL_DEFS.get_quote, TOOL_DEFS.get_technicals, TOOL_DEFS.get_bet_position_by_id, TOOL_DEFS.get_portfolio_exposure, TOOL_DEFS.get_ips],
+    messages: [...history, { role: 'user', content: `Today is ${today()}.\n${sources.sourceNote(policy)}\n\n${query}` }],
+    tools: [...sources.webTools(policy, { searches: 5, fetches: 3 }), TOOL_DEFS.get_quote, TOOL_DEFS.get_technicals, TOOL_DEFS.get_bet_position_by_id, TOOL_DEFS.get_portfolio_exposure, TOOL_DEFS.get_ips],
     effort: 'medium',
   };
 }
@@ -730,8 +745,9 @@ async function briefBet(userId, runId, betId, pass, onEvent = () => {}) {
 
   let request;
   let handlers;
+  const policy = await sourcePolicy(userId, bet.tickers);
   if (pass === 'research') {
-    request = buildResearchRequest(bet, await priorResearch(userId, betId, runId));
+    request = buildResearchRequest(bet, await priorResearch(userId, betId, runId), policy);
     // Both tools answer for any ticker and know nothing about the
     // investor, so the pass stays blind.
     handlers = {
@@ -741,7 +757,7 @@ async function briefBet(userId, runId, betId, pass, onEvent = () => {}) {
   } else {
     const research = run.briefings?.[betId]?.research?.text;
     if (!research) throw Object.assign(new Error('The research pass has not been run for this bet'), { statusCode: 409 });
-    request = buildThesisRequest(bet, research, runPortfolio(run));
+    request = buildThesisRequest(bet, research, runPortfolio(run), policy);
     handlers = { get_bet_position: () => positionWithPlan(userId, bet, runPortfolio(run).id) };
   }
 
@@ -756,8 +772,9 @@ async function briefBet(userId, runId, betId, pass, onEvent = () => {}) {
 async function portfolioView(userId, runId, onEvent = () => {}) {
   const run = await loadRun(userId, runId);
   if (!run) throw Object.assign(new Error('Run not found'), { statusCode: 404 });
+  const allTickers = run.bets.flatMap(b => b.tickers || []);
   const result = stamp(await runAgent({
-    ...buildPortfolioRequest(run),
+    ...buildPortfolioRequest(run, await sourcePolicy(userId, allTickers)),
     handlers: {
       get_portfolio_exposure: () => getPortfolioExposure(userId, runPortfolio(run).id),
       get_ips: () => ipsFor(userId, runPortfolio(run)),
@@ -773,7 +790,7 @@ async function chat(userId, runId, query, onEvent = () => {}) {
   if (!run) throw Object.assign(new Error('Run not found'), { statusCode: 404 });
   const betIds = new Set(run.bets.map(b => b.bet_id));
   const result = await runAgent({
-    ...buildChatRequest(run, query),
+    ...buildChatRequest(run, query, await sourcePolicy(userId, run.bets.flatMap(b => b.tickers || []))),
     handlers: {
       get_quote: ({ ticker }) => getQuote(ticker),
       get_technicals: ({ ticker }) => technicals.readingFor(ticker),
@@ -801,6 +818,6 @@ module.exports = {
   briefBet, portfolioView, chat, briefingsForBet,
   // exported for tests
   blindView, buildResearchRequest, buildThesisRequest, buildPortfolioRequest, buildChatRequest,
-  getQuote, getBetPosition, positionWithPlan, getPortfolioExposure, getIps, runPortfolio, trimToBriefing, runAgent, setClientForTests,
+  sourcePolicy, getQuote, getBetPosition, positionWithPlan, getPortfolioExposure, getIps, runPortfolio, trimToBriefing, runAgent, setClientForTests,
   RESEARCH_HEADINGS, THESIS_HEADING, MODEL,
 };

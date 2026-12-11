@@ -8,9 +8,11 @@
 
 const axios = require('axios');
 const { db, docToObj } = require('./database');
+const sources = require('./researchSources');
+const secFilings = require('./secFilings');
 
 const CACHE_MS = 15 * 60 * 1000;
-const PER_TICKER = 8;
+const PER_TICKER = 20; // fetched before filtering; most are dropped in the restricted modes
 const PER_BET = 10;
 const cache = new Map(); // ticker -> { at, items }
 
@@ -33,6 +35,7 @@ async function forTicker(ticker) {
         url: n.link,
         published_at: n.providerPublishTime ? new Date(n.providerPublishTime * 1000).toISOString() : null,
         tickers: n.relatedTickers,
+        kind: sources.WIRE_PUBLISHERS.some(w => (n.publisher || '').toLowerCase().includes(w.toLowerCase())) ? 'release' : 'news',
       }));
   } catch {
     // A ticker with no feed just has no news.
@@ -61,13 +64,19 @@ function mergeForBet(bet, feeds) {
 // 'planned'): [{ bet: { id, name, theme, tickers }, items }]. Bets with the
 // freshest news come first.
 async function forBets(userId, status) {
+  const settings = await sources.getSettings(userId);
   const snap = await db.collection('bets').where('user_id', '==', userId).get();
   const bets = snap.docs.map(docToObj).filter(b => !b.is_synthetic && b.status === status);
   const tickers = Array.from(new Set(bets.flatMap(b => b.tickers || [])));
   const feeds = new Map();
   const queue = [...tickers];
   const worker = async () => {
-    for (let t = queue.shift(); t; t = queue.shift()) feeds.set(t, await forTicker(t));
+    for (let t = queue.shift(); t; t = queue.shift()) {
+      // Headlines only from publishers the investor allows, plus the
+      // company's own filings from the SEC.
+      const [headlines, filer] = await Promise.all([forTicker(t), secFilings.forTicker(t).catch(() => ({ filings: [] }))]);
+      feeds.set(t, [...filer.filings, ...headlines.filter(h => sources.publisherAllowed(settings, h.publisher))]);
+    }
   };
   await Promise.all(Array.from({ length: Math.min(8, queue.length) }, worker));
   return bets

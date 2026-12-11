@@ -17,6 +17,7 @@ const { db, docToObj } = require('./database');
 const analyst = require('./analystService');
 const portfolios = require('./portfolios');
 const technicals = require('./technicals');
+const sources = require('./researchSources');
 
 const MODES = ['build', 'challenge'];
 // Prospectus sections a proposal may target. 'role' is one company's part
@@ -41,7 +42,7 @@ The investor decides what to own and how much. You help them reason well and wri
 
 How to work:
 - Do not say or imply buy, sell, hold, add, trim or wait, and do not give price targets, fair-value estimates or position sizes. You may say plainly that an argument is weak, that a company barely fits the thesis, or that a claim does not survive checking.
-- Check before you accept. When the investor states something about the outside world that the thesis rests on (a market size, a contract, a growth rate, a company's exposure to the theme), look it up. Cite what you find with a markdown link and the source's date, like ([Reuters, 2026-11-30](https://...)). If you could not confirm it, say so.
+- Check before you accept. When the investor states something about the outside world that the thesis rests on (a market size, a contract, a growth rate, a company's exposure to the theme), look it up. Cite what you find with a markdown link and the source's date, like ([company filing, 2026-11-30](https://...)). If you could not confirm it, say so. Each message says which sources you can reach; keep to them.
 - Keep sourced facts and your own reasoning apart. Start a sentence with "Inference:" when it is your reasoning.
 - Numbers about the investor's own holdings come only from the get_bet_position tool. Never calculate them yourself.
 - Use get_quote for price facts instead of searching for them, and get_latest_briefing to read what the analyst most recently found on this basket before researching the same ground again.
@@ -176,7 +177,7 @@ function prospectusBlock(bet) {
 // The request for one turn. `history` is the stored conversation; `query`
 // the new message. The prospectus is sent with the new message, as it
 // stands now, so accepted proposals are seen on the next turn.
-function buildRequest(bet, history, mode, query) {
+function buildRequest(bet, history, mode, query, policy = { mode: 'open', allowed: null, blocked: null }) {
   const prior = (history || [])
     .filter(m => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
     .slice(-HISTORY_FOR_MODEL)
@@ -185,6 +186,7 @@ function buildRequest(bet, history, mode, query) {
   while (prior.length && prior[0].role !== 'user') prior.shift();
   const content = [
     `Today is ${new Date().toISOString().slice(0, 10)}.`,
+    sources.sourceNote(policy),
     '',
     'The prospectus as it stands now:',
     prospectusBlock(bet),
@@ -195,8 +197,7 @@ function buildRequest(bet, history, mode, query) {
     system: SYSTEMS[mode] || BUILD,
     messages: [...prior, { role: 'user', content }],
     tools: [
-      { type: 'web_search_20260209', name: 'web_search', max_uses: 6 },
-      { type: 'web_fetch_20260209', name: 'web_fetch', max_uses: 3 },
+      ...sources.webTools(policy, { searches: 6, fetches: 3 }),
       TOOL_DEFS.get_quote, TOOL_DEFS.get_technicals, TOOL_DEFS.get_bet_position, TOOL_DEFS.get_latest_briefing, TOOL_DEFS.propose_prospectus_update,
     ],
     effort: 'medium',
@@ -263,7 +264,7 @@ async function chat(userId, betId, mode, query, onEvent = () => {}) {
   const proposals = [];
 
   const result = await analyst.runAgent({
-    ...buildRequest(bet, history, mode, query),
+    ...buildRequest(bet, history, mode, query, await analyst.sourcePolicy(userId, bet.tickers)),
     handlers: {
       get_quote: ({ ticker }) => analyst.getQuote(ticker),
       get_technicals: ({ ticker }) => technicals.readingFor(ticker),

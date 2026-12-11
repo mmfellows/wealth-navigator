@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import ResearchSources from '../components/ResearchSources';
 import { Save, AlertCircle, RefreshCw, Trash2, CheckCircle, Clock, Plus, Minus, Key, Eye, EyeOff, Target, Landmark } from 'lucide-react';
 import PlaidLink from '../components/PlaidLink';
 import PlaidUpdateLink from '../components/PlaidUpdateLink';
@@ -15,12 +16,13 @@ const missingProducts = (granted?: string[], available?: string[]) => {
   return REQUIRED_PRODUCTS.filter(p => !have.has(p) && supportable.has(p));
 };
 
-type Tab = 'allocations' | 'accounts' | 'api';
+type Tab = 'allocations' | 'accounts' | 'api' | 'sources';
 
 const TABS: Array<{ id: Tab; label: string; icon: typeof Target }> = [
   { id: 'accounts', label: 'Connected Accounts', icon: Landmark },
   { id: 'allocations', label: 'Allocations', icon: Target },
   { id: 'api', label: 'Broker APIs', icon: Key },
+  { id: 'sources', label: 'Research sources', icon: Key },
 ];
 
 const InvestingSettings: React.FC = () => {
@@ -570,6 +572,7 @@ const InvestingSettings: React.FC = () => {
       {activeTab === 'allocations' && renderAllocationsTab()}
       {activeTab === 'accounts' && renderAccountsTab()}
       {activeTab === 'api' && renderApiTab()}
+      {activeTab === 'sources' && <ResearchSources />}
     </div>
   );
 };

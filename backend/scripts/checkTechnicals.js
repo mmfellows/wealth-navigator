@@ -86,6 +86,33 @@ const check = async (name, fn) => {
     console.log(`  SPY vs 50d ${reading.trend.price_vs_ma50_pct}% · vs 200d ${reading.trend.price_vs_ma200_pct}% · support ${reading.levels.support.map(l => l.level).join(', ') || 'none'} · resistance ${reading.levels.resistance.map(l => l.level).join(', ') || 'none'} · vol ${reading.volume.ratio_to_avg}x`);
   });
 
+  await check('a split the feed has not adjusted for is corrected, and one it has is left alone', () => {
+    const day = (i) => new Date(Date.UTC(2026, 10, 10 + i)).toISOString().slice(0, 10);
+    // A 1-for-35 reverse split on day 3, prices not adjusted by the feed.
+    const raw = [0.23, 0.16, 0.097, 4.19, 3.8].map((c, i) => ({ d: day(i), c, v: 1000 }));
+    const reverse = [{ date: day(3), numerator: 1, denominator: 35 }];
+    const fixed = t.adjustForSplits(raw, reverse);
+    assert.equal(fixed.applied.length, 1);
+    assert.ok(Math.abs(fixed.points[2].c - 0.097 * 35) < 1e-9);
+    assert.ok(Math.abs(fixed.points[2].v - 1000 / 35) < 1e-9);
+    assert.equal(fixed.points[3].c, 4.19);
+    // The step across the split is now an ordinary day's move, not 43 times.
+    assert.ok(fixed.points[3].c / fixed.points[2].c < 2);
+    // The same split when the feed already adjusted: nothing changes.
+    const already = [8.05, 5.6, 3.4, 4.19, 3.8].map((c, i) => ({ d: day(i), c, v: 30 }));
+    const untouched = t.adjustForSplits(already, reverse);
+    assert.equal(untouched.applied.length, 0);
+    assert.deepEqual(untouched.points, already);
+    // A 4-for-1 forward split, unadjusted: earlier prices are divided by 4.
+    const forward = t.adjustForSplits([400, 404, 101, 102].map((c, i) => ({ d: day(i), c, v: 10 })), [{ date: day(2), numerator: 4, denominator: 1 }]);
+    assert.equal(forward.points[1].c, 101);
+    assert.equal(forward.points[1].v, 40);
+    // A split before the window starts has nothing to correct.
+    assert.equal(t.adjustForSplits(raw, [{ date: '2020-01-01', numerator: 1, denominator: 10 }]).applied.length, 0);
+    // The input is not modified.
+    assert.equal(raw[0].c, 0.23);
+  });
+
   await check('a real ticker returns history, returns and both RSIs', async () => {
     const spy = await t.forTicker('SPY');
     assert.equal(spy.error, undefined, spy.error);

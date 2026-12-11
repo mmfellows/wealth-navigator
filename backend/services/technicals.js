@@ -165,6 +165,43 @@ function trend(daily, ma50, ma200) {
   };
 }
 
+// Puts prices from before a stock split on the same footing as prices after
+// it, so a split does not look like a price move.
+//
+// `splits` are { date: 'YYYY-MM-DD', numerator, denominator } as the price
+// feed reports them (a 1-for-35 reverse split is numerator 1, denominator
+// 35; a 4-for-1 split is numerator 4, denominator 1). Bars before the split
+// date are scaled by denominator / numerator, and volume the other way.
+//
+// The feed usually adjusts history itself, but not always, and adjusting
+// twice would be as wrong as not adjusting. So each split is applied only
+// when the prices show it: the step from the last bar before the split to
+// the first bar after it has to look more like the split ratio than like
+// an ordinary day. Pure.
+function adjustForSplits(points, splits = []) {
+  let out = points.map(p => ({ ...p }));
+  const applied = [];
+  for (const split of [...splits].sort((a, b) => a.date.localeCompare(b.date))) {
+    const factor = split.denominator / split.numerator;
+    if (!Number.isFinite(factor) || factor <= 0 || factor === 1) continue;
+    const at = out.findIndex(p => p.d >= split.date);
+    if (at <= 0) continue; // nothing before the split in this window
+    const step = out[at].c / out[at - 1].c;
+    const looksUnadjusted = Math.abs(Math.log(step / factor)) < Math.abs(Math.log(step));
+    if (!looksUnadjusted) continue;
+    out = out.map((p, i) => (i < at ? { ...p, c: p.c * factor, v: p.v == null ? p.v : p.v / factor } : p));
+    applied.push({ date: split.date, ratio: `${split.numerator}-for-${split.denominator}` });
+  }
+  return { points: out, applied };
+}
+
+// The splits in a price-feed chart response, in the shape adjustForSplits takes.
+function splitsFrom(result) {
+  return Object.values(result?.events?.splits || {})
+    .filter(s => s.date && s.numerator > 0 && s.denominator > 0)
+    .map(s => ({ date: new Date(s.date * 1000).toISOString().slice(0, 10), numerator: s.numerator, denominator: s.denominator }));
+}
+
 // The Monday (UTC) of the week a date falls in, as YYYY-MM-DD.
 function weekOf(date) {
   const d = new Date(`${date}T00:00:00Z`);
@@ -181,7 +218,7 @@ function toWeekly(daily) {
 }
 
 // Everything the page shows for one ticker, from its daily closes. Pure.
-function summarise(ticker, name, daily) {
+function summarise(ticker, name, daily, splits = []) {
   const closes = daily.map(p => p.c);
   const price = closes[closes.length - 1];
   const back = (days) => (closes.length > days ? round((price / closes[closes.length - 1 - days] - 1) * 100, 1) : null);
@@ -206,6 +243,9 @@ function summarise(ticker, name, daily) {
     name,
     price: round(price),
     as_of: daily[daily.length - 1].d,
+    // Splits in the window that were corrected for, so the history is
+    // comparable across them.
+    splits_adjusted: splits,
     returns: { '1w': back(5), '1m': back(21), '3m': back(63), '6m': back(126), '1y': back(252) },
     week52_high: round(Math.max(...lastYear)),
     week52_low: round(Math.min(...lastYear)),
@@ -229,7 +269,7 @@ function summarise(ticker, name, daily) {
 
 async function fetchDaily(ticker) {
   const { data } = await axios.get(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}`, {
-    params: { range: '2y', interval: '1d' },
+    params: { range: '2y', interval: '1d', events: 'split' },
     timeout: 8000,
     headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
   });
@@ -242,7 +282,8 @@ async function fetchDaily(ticker) {
     if (closes[i] == null) continue;
     daily.push({ d: new Date(stamps[i] * 1000).toISOString().slice(0, 10), c: closes[i], v: volumes[i] ?? null });
   }
-  return { name: result?.meta?.longName || result?.meta?.shortName || ticker, daily };
+  const adjusted = adjustForSplits(daily, splitsFrom(result));
+  return { name: result?.meta?.longName || result?.meta?.shortName || ticker, daily: adjusted.points, splits: adjusted.applied };
 }
 
 async function forTicker(ticker) {
@@ -251,9 +292,9 @@ async function forTicker(ticker) {
   const hit = cache.get(symbol);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.data;
   try {
-    const { name, daily } = await fetchDaily(symbol);
+    const { name, daily, splits } = await fetchDaily(symbol);
     if (daily.length < 2) return { ticker: symbol, error: 'No price history found' };
-    const data = summarise(symbol, name, daily);
+    const data = summarise(symbol, name, daily, splits);
     cache.set(symbol, { at: Date.now(), data });
     return data;
   } catch (err) {
@@ -285,7 +326,7 @@ async function readingFor(ticker) {
   return {
     ...reading,
     notes: [
-      'All figures are computed by the app from daily closing prices (Yahoo Finance), two years of history. Levels are on a closing basis.',
+      'All figures are computed by the app from daily closing prices (Yahoo Finance), two years of history. Levels are on a closing basis. Prices before any split listed in splits_adjusted have been restated to the current share count.',
       'rsi is the 14-period Wilder RSI on daily and on weekly bars; the latest weekly bar is still forming until Friday.',
       'macd is 12/26/9 on daily closes; bars_since_cross counts trading days since the line last crossed its signal line.',
       'bollinger is 20-day, 2 standard deviations; percent_b is 0 at the lower band and 1 at the upper.',
@@ -295,4 +336,4 @@ async function readingFor(ticker) {
   };
 }
 
-module.exports = { forBets, forTicker, readingFor, rsiSeries, smaSeries, emaSeries, macd, bollinger, levels, trend, toWeekly, weekOf, summarise };
+module.exports = { forBets, forTicker, readingFor, adjustForSplits, splitsFrom, rsiSeries, smaSeries, emaSeries, macd, bollinger, levels, trend, toWeekly, weekOf, summarise };

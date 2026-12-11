@@ -163,15 +163,27 @@ async function getQuote(ticker) {
   if (!TICKER_RE.test(symbol)) return { error: `"${ticker}" is not a valid ticker symbol` };
   try {
     const { data } = await axios.get(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}`, {
-      params: { range: '1y', interval: '1d' },
+      params: { range: '1y', interval: '1d', events: 'split' },
       timeout: 8000,
       headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
     });
     const result = data?.chart?.result?.[0];
     if (!result?.meta?.regularMarketPrice) return { error: `No price data for ${symbol}` };
     const { meta } = result;
-    const closes = (result.indicators?.quote?.[0]?.close || []).filter(c => c != null);
+    // Closes restated for any split the feed has not already adjusted for,
+    // so returns and the 52-week range are not distorted by it.
+    const stamps = result.timestamp || [];
+    const rawCloses = result.indicators?.quote?.[0]?.close || [];
+    const bars = [];
+    for (let i = 0; i < stamps.length; i++) {
+      if (rawCloses[i] != null) bars.push({ d: new Date(stamps[i] * 1000).toISOString().slice(0, 10), c: rawCloses[i] });
+    }
+    const adjusted = technicals.adjustForSplits(bars, technicals.splitsFrom(result));
+    const closes = adjusted.points.map(p => p.c);
+    const split = adjusted.applied.length > 0;
     const price = meta.regularMarketPrice;
+    const high52 = split ? Math.max(...closes, price) : meta.fiftyTwoWeekHigh;
+    const low52 = split ? Math.min(...closes, price) : meta.fiftyTwoWeekLow;
     const back = (days) => (closes.length > days ? round((price / closes[closes.length - 1 - days] - 1) * 100, 1) : null);
     return {
       ticker: symbol,
@@ -180,9 +192,10 @@ async function getQuote(ticker) {
       currency: meta.currency || null,
       price: round(price),
       as_of: meta.regularMarketTime ? new Date(meta.regularMarketTime * 1000).toISOString() : null,
-      week52_high: round(meta.fiftyTwoWeekHigh),
-      week52_low: round(meta.fiftyTwoWeekLow),
-      pct_below_52w_high: meta.fiftyTwoWeekHigh ? round((1 - price / meta.fiftyTwoWeekHigh) * 100, 1) : null,
+      week52_high: round(high52),
+      week52_low: round(low52),
+      pct_below_52w_high: high52 ? round((1 - price / high52) * 100, 1) : null,
+      splits_adjusted: adjusted.applied,
       return_pct: { '1m': back(21), '3m': back(63), '6m': back(126), '1y': closes.length ? round((price / closes[0] - 1) * 100, 1) : null },
       source: 'Yahoo Finance daily closes',
     };

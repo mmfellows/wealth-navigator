@@ -20,6 +20,7 @@ export interface Technicals {
   week52_high?: number;
   week52_low?: number;
   rsi?: { daily: number | null; weekly: number | null };
+  splits_adjusted?: { date: string; ratio: string }[];
   trend?: { ma50: number | null; ma200: number | null; price_vs_ma50_pct: number | null; price_vs_ma200_pct: number | null; ma50_is_above_ma200: boolean | null };
   levels?: { support: TechLevel[]; resistance: TechLevel[] };
   daily?: TechPoint[];
@@ -245,6 +246,11 @@ export const TickerChart: React.FC<{ tech?: Technicals; entry?: number | null; l
           {support && <>Nearest support {usd(support.level)} ({support.pct_from_price}% away, held {support.touches} time{support.touches === 1 ? '' : 's'}). </>}
           {resistance && <>Nearest resistance {usd(resistance.level)} (+{resistance.pct_from_price}%, {resistance.touches} time{resistance.touches === 1 ? '' : 's'}). </>}
           Levels are turning points in the last year of closing prices.
+        </div>
+      )}
+      {tech.splits_adjusted && tech.splits_adjusted.length > 0 && (
+        <div className="mt-1 text-[12px] text-ever-dim">
+          Prices before the {tech.splits_adjusted.map(sp => `${sp.ratio} split on ${longDate(sp.date)}`).join(' and the ')} are restated to today's share count, so the split does not show as a price move.
         </div>
       )}
       {frame === 'weekly' && <div className="mt-1 text-[11px] text-ever-faint">The latest week is still forming until Friday's close.</div>}

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
-import { Plus, X, CheckCircle, Edit2, Trash2, Target, Clock, Archive, AlertCircle } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Plus, X, CheckCircle, Edit2, Trash2, Target, Clock, Archive, AlertCircle, ArrowRight } from 'lucide-react';
 import { Card, Button } from '../components/ui';
 import { cn } from '../lib/cn';
 
@@ -17,6 +18,10 @@ interface Bet {
   actual_sell_date: string | null;
   thesis: string;
   invalidation?: string;
+  theme?: string;
+  risks?: string;
+  catalysts?: string;
+  roles?: Record<string, string>;
   status: BetStatus;
   is_synthetic: boolean;
   created_at: string;
@@ -38,8 +43,16 @@ const TYPE_COLORS: Record<BetType, string> = {
   Core: 'bg-white/5 text-ever-dim border-ever-line',
 };
 
+// How much of the prospectus is written, as the link to it.
+const prospectusLabel = (bet: Bet) => {
+  const sections = [bet.thesis, bet.invalidation, bet.risks, bet.catalysts];
+  const written = sections.filter(s => (s || '').trim()).length;
+  return written === sections.length ? 'Open prospectus' : `Prospectus: ${written} of ${sections.length} sections written`;
+};
+
 const emptyForm = {
   name: '',
+  theme: '',
   type: 'Long' as BetType,
   tickers: '',
   buy_date: '',
@@ -78,6 +91,20 @@ const Bets: React.FC = () => {
     return bets.filter(b => b.status === 'closed');
   }, [bets, tab]);
 
+  // Bets under their macro theme, themes in name order, the rest last.
+  // One unnamed group when no bet on this tab has a theme.
+  const groups = useMemo(() => {
+    const byTheme = new Map<string, Bet[]>();
+    for (const bet of filtered) {
+      const theme = bet.is_synthetic ? '' : (bet.theme || '').trim();
+      byTheme.set(theme, [...(byTheme.get(theme) || []), bet]);
+    }
+    const themed = Array.from(byTheme.keys()).filter(Boolean).sort((a, b) => a.localeCompare(b));
+    const out = themed.map(theme => ({ theme, bets: byTheme.get(theme)! }));
+    if (byTheme.has('')) out.push({ theme: themed.length ? 'No theme' : '', bets: byTheme.get('')! });
+    return out;
+  }, [filtered]);
+
   const tabCounts = useMemo(() => ({
     active: bets.filter(b => b.status === 'active').length,
     planned: bets.filter(b => b.status === 'planned').length,
@@ -95,6 +122,7 @@ const Bets: React.FC = () => {
     setEditing(bet);
     setForm({
       name: bet.name,
+      theme: bet.theme || '',
       type: bet.type,
       tickers: bet.tickers.join(', '),
       buy_date: bet.buy_date || '',
@@ -117,6 +145,7 @@ const Bets: React.FC = () => {
 
     const payload = {
       name: form.name.trim(),
+      theme: form.theme.trim(),
       type: form.type,
       tickers,
       buy_date: form.buy_date || null,
@@ -190,13 +219,19 @@ const Bets: React.FC = () => {
           No {tab} bets yet. {tab === 'active' && 'Create one to start tracking your thesis against real holdings.'}
         </Card>
       ) : (
+        <div className="space-y-6">
+        {groups.map(group => (
+        <div key={group.theme}>
+        {group.theme && <h2 className="mb-2 text-sm font-semibold text-ever-dim">{group.theme}</h2>}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {filtered.map(bet => (
+          {group.bets.map(bet => (
             <Card key={bet.id}>
               <div className="flex items-start justify-between mb-3">
                 <div className="flex-1">
                   <div className="flex items-center gap-2 mb-1">
-                    <h3 className="text-lg font-semibold text-ever-ink">{bet.name}</h3>
+                    <h3 className="text-lg font-semibold text-ever-ink">
+                      {bet.is_synthetic ? bet.name : <Link to={`/bets/${bet.id}`} className="hover:underline">{bet.name}</Link>}
+                    </h3>
                     <span className={`text-xs px-2 py-0.5 rounded-full border ${TYPE_COLORS[bet.type]}`}>
                       {bet.type}
                     </span>
@@ -241,8 +276,17 @@ const Bets: React.FC = () => {
                 {bet.target_sell_date && <div>Target sell: {bet.target_sell_date}</div>}
                 {bet.actual_sell_date && <div>Closed: {bet.actual_sell_date}</div>}
               </div>
+
+              {!bet.is_synthetic && (
+                <Link to={`/bets/${bet.id}`} className="mt-3 inline-flex items-center gap-1 text-sm text-ever-teal hover:underline">
+                  {prospectusLabel(bet)} <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              )}
             </Card>
           ))}
+        </div>
+        </div>
+        ))}
         </div>
       )}
 
@@ -267,6 +311,22 @@ const Bets: React.FC = () => {
                   placeholder="e.g. AI Infrastructure"
                   className="w-full px-3 py-2 bg-ever-bg border border-ever-line text-ever-ink placeholder-ever-faint rounded-lg focus:outline-none focus:border-ever-lime"
                 />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-ever-dim mb-1">
+                  Macro theme <span className="text-ever-faint font-normal">(optional)</span>
+                </label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={form.theme}
+                  onChange={e => setForm({ ...form, theme: e.target.value })}
+                  placeholder="e.g. Defense spending"
+                  disabled={editing?.is_synthetic}
+                  className="w-full px-3 py-2 bg-ever-bg border border-ever-line text-ever-ink placeholder-ever-faint rounded-lg focus:outline-none focus:border-ever-lime"
+                />
+                <p className="text-xs text-ever-dim mt-1">The larger trend this bet belongs to. Bets that share one are grouped together.</p>
               </div>
 
               <div>

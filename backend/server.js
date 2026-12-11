@@ -72,6 +72,9 @@ app.use('/api/assistant', require('./routes/assistant'));
 app.use('/api/planning', require('./routes/planning'));
 app.use('/api/analyst', require('./routes/analyst'));
 app.use('/api/quarter-reviews', require('./routes/quarterReviews'));
+// Prospectus and workshop paths (/:id/prospectus, /:id/workshop) first; anything
+// else falls through to plain bet CRUD.
+app.use('/api/bets', require('./routes/betWorkshop'));
 app.use('/api/bets', require('./routes/bets'));
 app.use('/api/options', require('./routes/options'));
 app.use('/api/snapshot', require('./routes/snapshot'));

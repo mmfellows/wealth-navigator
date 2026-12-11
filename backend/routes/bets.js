@@ -112,6 +112,24 @@ function validateBetInput(body, { isUpdate = false } = {}) {
   // against this text, so it is stored exactly as written.
   if (body.invalidation !== undefined) out.invalidation = (body.invalidation || '').toString();
 
+  // The rest of the prospectus: a macro theme label, risks, catalysts to
+  // watch, and each company's role in the basket (keyed by ticker).
+  if (body.theme !== undefined) out.theme = (body.theme || '').toString().trim().slice(0, 80);
+  if (body.risks !== undefined) out.risks = (body.risks || '').toString();
+  if (body.catalysts !== undefined) out.catalysts = (body.catalysts || '').toString();
+  if (body.roles !== undefined) {
+    if (body.roles === null || typeof body.roles !== 'object' || Array.isArray(body.roles)) {
+      errors.push('roles must be an object of ticker to text');
+    } else {
+      out.roles = {};
+      for (const [ticker, text] of Object.entries(body.roles)) {
+        const key = String(ticker).trim().toUpperCase();
+        const value = (text || '').toString().trim().slice(0, 2000);
+        if (/^[A-Z0-9.\-^=]{1,12}$/.test(key) && value) out.roles[key] = value;
+      }
+    }
+  }
+
   return { errors, data: out };
 }
 
@@ -163,6 +181,10 @@ router.post('/', optionalAuth, async (req, res) => {
       actual_sell_date: data.actual_sell_date || null,
       thesis: data.thesis || '',
       invalidation: data.invalidation || '',
+      theme: data.theme || '',
+      risks: data.risks || '',
+      catalysts: data.catalysts || '',
+      roles: data.roles || {},
       status: data.status || 'active',
       is_synthetic: false,
       created_at: now,

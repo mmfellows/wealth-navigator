@@ -30,6 +30,7 @@ import AnnualPlan from './pages/AnnualPlan';
 import OAuthCallback from './pages/OAuthCallback';
 import AccountSnapshot from './pages/AccountSnapshot';
 import Bets from './pages/Bets';
+import BetDetail from './pages/BetDetail';
 import Options from './pages/Options';
 import Analyst from './pages/Analyst';
 import Login from './pages/Login';
@@ -72,6 +73,7 @@ function App() {
                       <Route path="/portfolio" element={<Portfolio />} />
                       <Route path="/holdings" element={<Holdings />} />
                       <Route path="/bets" element={<Bets />} />
+                      <Route path="/bets/:id" element={<BetDetail />} />
                       <Route path="/options" element={<Options />} />
                       <Route path="/analyst" element={<Analyst />} />
                       <Route path="/trades" element={<TradeJournal />} />

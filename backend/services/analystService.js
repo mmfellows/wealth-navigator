@@ -579,6 +579,21 @@ async function priorResearch(userId, betId, excludeRunId) {
   return prior ? { text: prior.briefings[betId].research.text, at: prior.briefings[betId].research.at } : null;
 }
 
+// Every saved briefing for one bet, newest first, for the bet's own page.
+async function briefingsForBet(userId, betId, limit = 12) {
+  const snap = await runs().where('user_id', '==', userId).get();
+  return snap.docs.map(docToObj)
+    .filter(r => r.briefings?.[betId]?.research?.text)
+    .map(r => ({
+      run_id: r.id,
+      at: r.briefings[betId].research.at || r.created_at,
+      research: r.briefings[betId].research,
+      thesis: r.briefings[betId].thesis || null,
+    }))
+    .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))
+    .slice(0, limit);
+}
+
 const stamp = (result) => ({
   text: trimToBriefing(result.text),
   sources: result.sources,
@@ -660,7 +675,7 @@ async function chat(userId, runId, query, onEvent = () => {}) {
 module.exports = {
   isConfigured,
   createRun, listRuns, loadRun, deleteRun, analysableBets,
-  briefBet, portfolioView, chat,
+  briefBet, portfolioView, chat, briefingsForBet,
   // exported for tests
   blindView, buildResearchRequest, buildThesisRequest, buildPortfolioRequest, buildChatRequest,
   getQuote, getBetPosition, getPortfolioExposure, getIps, trimToBriefing, runAgent, setClientForTests,

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import BetNews from '../components/BetNews';
 import { Search, Plus, TrendingUp, Loader2, Sparkles, AlertCircle } from 'lucide-react';
 import axios from 'axios';
 import { Card, Button } from '../components/ui';
@@ -107,8 +108,10 @@ const Research: React.FC = () => {
   return (
     <div className="space-y-8">
       <div className="flex justify-between items-center">
-        <h1 className="text-2xl font-extrabold tracking-tight text-ever-ink md:text-[26px]">Research</h1>
+        <h1 className="text-2xl font-extrabold tracking-tight text-ever-ink md:text-[26px]">News and research</h1>
       </div>
+
+      <BetNews />
 
       {configError && (
         <Card className="flex items-start gap-3 p-4">

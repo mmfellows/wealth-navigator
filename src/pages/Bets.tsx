@@ -54,6 +54,10 @@ const prospectusLabel = (bet: Bet) => {
 // breaks from the prospectus would otherwise show as stray punctuation.
 const previewText = (text: string) => text.replace(/^\s*[-*]\s+/gm, '').replace(/\s*\n+\s*/g, ' ').trim();
 
+// What each status is called on screen. 'planned' is the stored value for a
+// potential bet: an idea worked up but not yet one you mean to buy.
+const STATUS_LABEL: Record<BetStatus, string> = { active: 'Active', planned: 'Potential', closed: 'Closed' };
+
 const emptyForm = {
   name: '',
   theme: '',
@@ -236,7 +240,7 @@ const Bets: React.FC = () => {
             {t === 'active' && <Target className="h-4 w-4 mr-1 inline" />}
             {t === 'planned' && <Clock className="h-4 w-4 mr-1 inline" />}
             {t === 'closed' && <Archive className="h-4 w-4 mr-1 inline" />}
-            {t.charAt(0).toUpperCase() + t.slice(1)} ({tabCounts[t]})
+            {STATUS_LABEL[t]} ({tabCounts[t]})
           </button>
         ))}
       </div>
@@ -245,7 +249,7 @@ const Bets: React.FC = () => {
         <div className="text-ever-dim">Loading...</div>
       ) : filtered.length === 0 ? (
         <Card className="border-dashed p-12 text-center text-ever-dim">
-          No {tab} bets yet. {tab === 'active' && 'Create one to start tracking your thesis against real holdings.'}
+          No {STATUS_LABEL[tab].toLowerCase()} bets yet. {tab === 'active' && 'Make a potential bet active when you mean to start buying it.'}
         </Card>
       ) : (
         <div className="space-y-6">
@@ -318,7 +322,7 @@ const Bets: React.FC = () => {
                   </Link>
                   {bet.status !== 'closed' && (
                     <button onClick={() => setStatus(bet, bet.status === 'planned' ? 'active' : 'planned')} className="text-sm text-ever-dim hover:text-ever-ink hover:underline">
-                      {bet.status === 'planned' ? 'Make active' : 'Move to planned'}
+                      {bet.status === 'planned' ? 'Make active' : 'Move to potential'}
                     </button>
                   )}
                 </div>
@@ -388,7 +392,7 @@ const Bets: React.FC = () => {
 
               <div>
                 <label className="block text-sm font-medium text-ever-dim mb-1">
-                  Tickers <span className="text-ever-faint font-normal">(comma- or space-separated)</span>
+                  Tickers <span className="text-ever-faint font-normal">(comma- or space-separated; a potential bet can start with none)</span>
                 </label>
                 <input
                   type="text"
@@ -428,10 +432,10 @@ const Bets: React.FC = () => {
                   onChange={e => setForm({ ...form, status: e.target.value as BetStatus })}
                   className="w-full px-3 py-2 bg-ever-bg border border-ever-line text-ever-ink rounded-lg focus:outline-none focus:border-ever-lime"
                 >
-                  <option value="planned">Planned — an idea I'm working up</option>
+                  <option value="planned">Potential — an idea I'm working up</option>
                   <option value="active">Active — I mean to buy this</option>
                 </select>
-                <p className="text-xs text-ever-dim mt-1">Only active bets put their tickers on the Buy list. A bet stays planned until you make it active.</p>
+                <p className="text-xs text-ever-dim mt-1">Only active bets put their tickers on the Buy list. A bet stays a potential bet until you make it active.</p>
               </div>
 
               <div>

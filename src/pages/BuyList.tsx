@@ -90,7 +90,7 @@ const BuyList: React.FC = () => {
           <h1 className="text-2xl font-extrabold tracking-tight text-ever-ink md:text-[26px]">Buy list</h1>
           <p className="mt-1 max-w-2xl text-sm text-ever-dim">
             What is left to buy to get your active bets in play. A ticker is here because its bet is active and its target is not
-            filled; planned bets stay off this list until you make them active on the <Link to="/bets" className="text-ever-teal hover:underline">Bets</Link> page.
+            filled; potential bets stay off this list until you make them active on the <Link to="/bets" className="text-ever-teal hover:underline">Bets</Link> page.
           </p>
         </div>
         <button onClick={load} disabled={loading} className="inline-flex items-center gap-1.5 rounded-[11px] border border-ever-line px-3 py-1.5 text-[13px] text-ever-ink hover:bg-white/5">

@@ -247,7 +247,7 @@ async function activeBetForTicker(userId, ticker) {
   const symbol = String(ticker || '').trim().toUpperCase();
   const bet = await betForTicker(userId, symbol);
   if (!bet) throw fail(409, `${symbol} is not in any open bet. Add it to a bet's basket first.`);
-  if (bet.status !== 'active') throw fail(409, `${symbol} is in "${bet.name}", which is still planned. Make that bet active before buying into it.`);
+  if (bet.status !== 'active') throw fail(409, `${symbol} is in "${bet.name}", which is still a potential bet. Make that bet active before buying into it.`);
   return bet;
 }
 

@@ -128,7 +128,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
 
   const investingNavItems = [
     { path: '/', icon: BarChart3, label: 'Dashboard' },
-    { path: '/research', icon: Search, label: 'Research' },
+    { path: '/research', icon: Search, label: 'News & research' },
     { path: '/ideas', icon: Lightbulb, label: 'Buy list' },
     { path: '/portfolio', icon: Briefcase, label: 'Portfolio' },
     { path: '/holdings', icon: List, label: 'Holdings' },

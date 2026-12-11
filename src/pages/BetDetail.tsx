@@ -268,18 +268,18 @@ const BetDetail: React.FC = () => {
         <Link to="/bets" className="inline-flex items-center gap-1 text-sm text-ever-dim hover:text-ever-ink"><ArrowLeft className="h-4 w-4" /> Bets</Link>
         <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h1 className="text-2xl font-extrabold tracking-tight text-ever-ink md:text-[26px]">{bet.name}</h1>
-          <span className="font-mono text-[11px] text-ever-dim">{bet.type} · {bet.status}</span>
+          <span className="font-mono text-[11px] text-ever-dim">{bet.type} · {bet.status === 'planned' ? 'potential' : bet.status}</span>
           {!bet.is_synthetic && bet.status === 'planned' && (
             <Button onClick={() => saveBet({ status: 'active' })} className="px-3 py-1 text-[12.5px]">Make active: start buying</Button>
           )}
           {!bet.is_synthetic && bet.status === 'active' && (
-            <button onClick={() => saveBet({ status: 'planned' })} className="text-[12.5px] text-ever-teal hover:underline">Move back to planned</button>
+            <button onClick={() => saveBet({ status: 'planned' })} className="text-[12.5px] text-ever-teal hover:underline">Move back to potential</button>
           )}
         </div>
         {!bet.is_synthetic && bet.status !== 'closed' && (
           <div className="mt-1 text-[12.5px] text-ever-dim">
             {bet.status === 'planned'
-              ? 'Planned: a worked-up idea. Its tickers stay off the Buy list until you make it active.'
+              ? 'Potential: a worked-up idea. Its tickers stay off the Buy list until you make it active.'
               : 'Active: you mean to buy this. Its tickers are on the Buy list.'}
           </div>
         )}
@@ -305,7 +305,7 @@ const BetDetail: React.FC = () => {
                 <Link to="/ideas" className="text-[12.5px] text-ever-teal hover:underline">Buy list</Link>
               </div>
               {bet.tickers.length === 0 ? (
-                <p className="text-sm text-ever-dim">No tickers on this bet yet. Add them from the Bets page.</p>
+                <p className="text-sm text-ever-dim">No tickers on this bet yet: it is a thesis without a holding chosen. Add tickers with the pencil on the Bets page.</p>
               ) : (
                 <BasketPlan
                   betId={bet.id}

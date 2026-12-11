@@ -12,6 +12,7 @@ const analyst = require('../services/analystService');
 const workshop = require('../services/betWorkshopService');
 const buyPlan = require('../services/buyPlan');
 const technicals = require('../services/technicals');
+const betNews = require('../services/betNews');
 const { optionalAuth } = require('../middleware/auth');
 
 const router = express.Router();
@@ -49,6 +50,17 @@ router.get('/technicals', optionalAuth, async (req, res) => {
   } catch (error) {
     console.error('Error loading technicals:', error);
     res.status(500).json({ error: 'Failed to load price history' });
+  }
+});
+
+// Recent headlines for the tickers in the user's bets, grouped by bet.
+// ?status=active (default) or planned (shown as "potential").
+router.get('/news', optionalAuth, async (req, res) => {
+  try {
+    res.json(await betNews.forBets(req.user.id, req.query.status === 'planned' ? 'planned' : 'active'));
+  } catch (error) {
+    console.error('Error loading bet news:', error);
+    res.status(500).json({ error: 'Failed to load news' });
   }
 });
 

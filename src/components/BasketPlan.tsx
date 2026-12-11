@@ -262,7 +262,7 @@ export const BasketPlan: React.FC<{
 
       {!active && (
         <div className="mb-2 text-[12.5px] text-ever-dim">
-          This bet is planned, so nothing here is on the Buy list yet. Make it active when you mean to start buying.
+          This is a potential bet, so nothing here is on the Buy list yet. Make it active when you mean to start buying.
         </div>
       )}
 

@@ -99,9 +99,10 @@ function validateBetInput(body, { isUpdate = false } = {}) {
     out.tickers = normalizeTickers(body.tickers);
   }
 
-  // Non-Core bets must have at least one ticker (unless they're closed)
-  if (out.type && out.type !== 'Core' && out.status !== 'closed' && out.tickers && out.tickers.length === 0) {
-    errors.push('non-Core bets need at least one ticker');
+  // An active bet needs something to buy. A potential bet (stored as
+  // 'planned') may be a thesis with no vehicle chosen yet.
+  if (out.type && out.type !== 'Core' && out.status === 'active' && out.tickers && out.tickers.length === 0) {
+    errors.push('an active bet needs at least one ticker');
   }
 
   if (body.buy_date !== undefined) out.buy_date = body.buy_date || null;
@@ -230,6 +231,13 @@ router.put('/:id', optionalAuth, async (req, res) => {
       if (ACTIVE_STATUSES.includes(status)) {
         await assertNoTickerCollision(userId, data.tickers, req.params.id);
       }
+    }
+
+    // The same rule on a partial update: no active bet with an empty basket.
+    const nextStatus = data.status || snap.data().status;
+    const nextTickers = data.tickers !== undefined ? data.tickers : (snap.data().tickers || []);
+    if (nextStatus === 'active' && nextTickers.length === 0) {
+      return res.status(400).json({ error: 'Add at least one ticker before making this bet active.' });
     }
 
     data.updated_at = new Date().toISOString();

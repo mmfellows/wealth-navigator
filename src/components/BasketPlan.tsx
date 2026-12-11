@@ -27,7 +27,7 @@ export interface PlanOption {
   in_the_money: boolean | null;
 }
 
-export type Stage = 'filled' | 'put_open' | 'put_planned' | 'partly_bought' | 'waiting';
+export type Stage = 'filled' | 'put_open' | 'put_planned' | 'partly_bought' | 'waiting' | 'watching' | 'holding';
 
 export const STAGE_LABEL: Record<Stage, string> = {
   filled: 'In: target filled',
@@ -35,6 +35,8 @@ export const STAGE_LABEL: Record<Stage, string> = {
   put_planned: 'Put planned',
   partly_bought: 'Partly in',
   waiting: 'Waiting for an entry',
+  watching: 'Watching: no target yet',
+  holding: 'Holding: no target set',
 };
 
 const dayMonth = (iso: string | null) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'no date');
@@ -260,14 +262,14 @@ export const BasketPlan: React.FC<{
       <div className="mb-2 text-[12.5px] text-ever-dim">
         {plan.totals.target > 0
           ? <>Plan for {plan.portfolio.name}: <span className="text-ever-ink">{fmtUSD(plan.totals.bought)}</span> bought of <span className="text-ever-ink">{fmtUSD(plan.totals.target)}</span>, {fmtUSD(plan.totals.remaining)} to go.</>
-          : <>No targets for {plan.portfolio.name} yet. Set how much you want in each company and the price you would like to pay.</>}
+          : <>No targets for {plan.portfolio.name} yet. You can watch first and set how much you want in each company, and the price you would like to pay, when you are ready.</>}
         {managed && plan.portfolio.cash != null && <> {fmtUSD(plan.portfolio.cash)} uninvested in this portfolio.</>}
         {plan.totals.option_premium ? <> Option premium kept on this bet: {fmtUSD(plan.totals.option_premium)}; net cost {fmtUSD(plan.totals.net_cost)}.</> : null}
       </div>
 
       {!active && (
         <div className="mb-2 text-[12.5px] text-ever-dim">
-          This is a potential bet, so nothing here is on the Buy list yet. Make it active when you mean to start buying.
+          This is a potential bet, so nothing here is on the Watchlist yet. Make it active to start watching it.
         </div>
       )}
 

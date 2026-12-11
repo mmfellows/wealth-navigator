@@ -9,11 +9,13 @@
 // Progress is read from real positions: "bought" is what has been paid for
 // the ticker (cost basis; current value where the brokerage gives no basis).
 //
-// Tickers enter the app through a bet's basket. A bet is planned until the
-// investor promotes it to active, which is their statement that they now
-// mean to buy it; nothing promotes a bet automatically. The buy list is
-// every ticker with money still to deploy, across active bets only.
-// Planned bets are a library of worked-up ideas and stay off the list.
+// Tickers enter the app through a bet's basket. A bet is a potential bet
+// (stored as 'planned') until the investor makes it active, and making it
+// active is when it is committed to portfolios: `bet.portfolios` lists the
+// ones it is being watched for. The watchlist is every ticker in an active
+// bet, for each portfolio the bet is watched for, whether or not a target
+// has been set yet: watching comes first, targets and entry prices later.
+// Potential bets are a library of worked-up ideas and stay off the list.
 
 const { db, docToObj } = require('./database');
 const stockService = require('./stockService');
@@ -80,8 +82,18 @@ function stageOf(row) {
   if (row.target > 0 && row.remaining === 0) return 'filled';
   if (row.options.some(o => o.strategy === 'cash_secured_put' && o.status === 'open')) return 'put_open';
   if (row.options.some(o => o.strategy === 'cash_secured_put' && o.status === 'planned')) return 'put_planned';
+  // No target yet: either just being watched, or held with no plan.
+  if (row.target === 0) return row.shares_held > 0 ? 'holding' : 'watching';
   if (row.bought > 0) return 'partly_bought';
   return 'waiting';
+}
+
+// The portfolios a bet is being watched for. The explicit list when the
+// investor has set one; otherwise (bets from before this existed) every
+// portfolio that has a target or entry price on the bet. Pure.
+function watchedFor(bet, portfolioIds) {
+  if (Array.isArray(bet.portfolios)) return portfolioIds.filter(id => bet.portfolios.includes(id));
+  return portfolioIds.filter(id => Object.keys(bet.plan?.[id] || {}).length > 0);
 }
 
 // Option premium kept on a ticker: what was taken in for every option sold
@@ -226,8 +238,11 @@ async function savePlan(userId, betId, portfolioId, targets) {
   return { ...bet, plan };
 }
 
-// Everything still to buy, across bets and portfolios, nearest its entry
-// price first; then basket tickers that have no target anywhere.
+// The watchlist: every ticker in an active bet, once for each portfolio the
+// bet is watched for (plus any portfolio where it already has a target, a
+// position or an option). Ordered by how close it is to being bought: at
+// or under the entry price, then by distance above it, then tickers with a
+// target but no entry price, then those just being watched.
 async function buyList(userId) {
   const bets = openBets(await loadBets(userId)).filter(b => b.status === 'active');
   const [views, prices, trades] = await Promise.all([
@@ -235,40 +250,33 @@ async function buyList(userId) {
     pricesFor(bets.flatMap(b => b.tickers || [])),
     openOptionTrades(userId),
   ]);
+  const ids = views.map(v => v.portfolio.id);
   const rows = [];
-  const unplanned = [];
+  const unassigned = [];
   for (const bet of bets) {
-    const planned = new Set();
-    const plannedIn = new Map(); // ticker -> ids of portfolios with a plan for it
+    const watched = watchedFor(bet, ids);
+    let shown = false;
     for (const { portfolio, holdingsFor } of views) {
       for (const row of planRows(bet, bet.plan?.[portfolio.id], holdingsFor(bet.id), prices, trades.get(portfolio.id) || [], { brokerAdjusts: portfolio.is_default })) {
-        if (row.target > 0 || row.entry != null || row.options.length > 0) {
-          planned.add(row.ticker);
-          plannedIn.set(row.ticker, [...(plannedIn.get(row.ticker) || []), portfolio.id]);
-        }
-        // On the list while there is money still to deploy, or an option
-        // in play that needs watching.
-        if (row.remaining > 0 || row.options.length > 0) {
-          rows.push({ ...row, bet_id: bet.id, bet_name: bet.name, bet_theme: bet.theme || '', portfolio_id: portfolio.id, portfolio_name: portfolio.name });
-        }
+        const involved = row.target > 0 || row.entry != null || row.options.length > 0 || row.shares_held > 0;
+        if (!watched.includes(portfolio.id) && !involved) continue;
+        shown = true;
+        rows.push({ ...row, bet_id: bet.id, bet_name: bet.name, bet_theme: bet.theme || '', portfolio_id: portfolio.id, portfolio_name: portfolio.name });
       }
     }
-    // A bet belongs to a portfolio once it has targets there. Tickers with
-    // no plan are listed with the portfolios they are missing from, so each
-    // portfolio's view can say what still needs a target.
-    for (const ticker of bet.tickers || []) {
-      const has = plannedIn.get(ticker) || [];
-      const missing = views.map(v => v.portfolio.id).filter(id => !has.includes(id));
-      if (missing.length) unplanned.push({ ticker, bet_id: bet.id, bet_name: bet.name, price: round(prices[ticker] ?? null), missing_in: missing, planned_nowhere: has.length === 0 });
-    }
+    // Active but watched for no one: nothing would list it, so say so.
+    if (!shown && (bet.tickers || []).length) unassigned.push({ bet_id: bet.id, bet_name: bet.name, tickers: bet.tickers });
   }
-  // In the buy zone first, then by distance above the entry price; rows
-  // with no entry price last.
-  const rank = (r) => (r.pct_from_entry == null ? Number.POSITIVE_INFINITY : r.pct_from_entry);
-  rows.sort((a, b) => rank(a) - rank(b) || b.remaining - a.remaining);
+  const rank = (r) => {
+    if (r.stage === 'filled') return 4e9;
+    if (r.stage === 'watching' || r.stage === 'holding') return 3e9;
+    if (r.pct_from_entry == null) return 2e9;
+    return r.pct_from_entry;
+  };
+  rows.sort((a, b) => rank(a) - rank(b) || b.remaining - a.remaining || a.ticker.localeCompare(b.ticker));
   return {
     rows,
-    unplanned,
+    unassigned,
     totals: { remaining: round(rows.reduce((s, r) => s + r.remaining, 0)), in_buy_zone: rows.filter(r => r.at_or_below_entry).length },
     portfolios: views.map(v => v.portfolio),
   };
@@ -292,5 +300,5 @@ async function activeBetForTicker(userId, ticker) {
 }
 
 module.exports = {
-  cleanTargets, planRows, optionView, optionPremium, stageOf, planForBet, savePlan, buyList, betForTicker, activeBetForTicker,
+  cleanTargets, planRows, optionView, optionPremium, stageOf, watchedFor, planForBet, savePlan, buyList, betForTicker, activeBetForTicker,
 };

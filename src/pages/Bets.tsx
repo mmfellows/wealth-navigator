@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import { Link, useSearchParams } from 'react-router-dom';
+import { usePortfolios } from '../lib/portfolios';
 import { Plus, X, Edit2, Trash2, Target, Clock, Archive, AlertCircle, ArrowRight } from 'lucide-react';
-import { Card, Button } from '../components/ui';
+import { Card, Button, toast } from '../components/ui';
 import { cn } from '../lib/cn';
 
 type BetType = 'Long' | 'Mid' | 'Short' | 'Core';
@@ -22,6 +23,8 @@ interface Bet {
   risks?: string;
   catalysts?: string;
   roles?: Record<string, string>;
+  portfolios?: string[];
+  plan?: Record<string, Record<string, unknown>>;
   status: BetStatus;
   is_synthetic: boolean;
   created_at: string;
@@ -190,15 +193,30 @@ const Bets: React.FC = () => {
     }
   };
 
-  // Planned and active are the investor's call: active means "I mean to buy
-  // this", and puts the basket on the Buy list.
-  const setStatus = async (bet: Bet, status: BetStatus) => {
+  // Potential and active are the investor's call. Making a bet active puts
+  // its basket on the Watchlist, and is when it is committed to portfolios:
+  // with more than one portfolio the user is asked which to watch it for.
+  const { portfolios } = usePortfolios();
+  const [activating, setActivating] = useState<Bet | null>(null);
+  const [watchFor, setWatchFor] = useState<Set<string>>(new Set());
+
+  const setStatus = async (bet: Bet, status: BetStatus, forPortfolios?: string[]) => {
     try {
-      await axios.put(`/api/bets/${bet.id}`, { status });
+      await axios.put(`/api/bets/${bet.id}`, forPortfolios ? { status, portfolios: forPortfolios } : { status });
+      setActivating(null);
       load();
     } catch (err: any) {
-      setSubmitError(err.response?.data?.error || 'Failed to change the status');
+      toast.error(err.response?.data?.error || 'Failed to change the status');
     }
+  };
+
+  const startActivate = (bet: Bet) => {
+    if (portfolios.length <= 1) { setStatus(bet, 'active', portfolios.map(p => p.id)); return; }
+    // Start from what the bet already has: an earlier choice, or the
+    // portfolios with targets on it; everything if neither.
+    const already = bet.portfolios ?? Object.keys(bet.plan || {}).filter(id => Object.keys(bet.plan![id] || {}).length > 0);
+    setWatchFor(new Set(already.length ? already : portfolios.map(p => p.id)));
+    setActivating(bet);
   };
 
   const closeBet = async (bet: Bet) => {
@@ -289,7 +307,7 @@ const Bets: React.FC = () => {
                   </button>
                   {/* Same icons as the tabs above: target = active, clock = potential, box = closed. */}
                   {!bet.is_synthetic && bet.status === 'planned' && (
-                    <button onClick={() => setStatus(bet, 'active')} title="Make active" aria-label={`Make ${bet.name} active`} className="p-1.5 text-ever-faint hover:text-ever-lime">
+                    <button onClick={() => startActivate(bet)} title="Make active" aria-label={`Make ${bet.name} active`} className="p-1.5 text-ever-faint hover:text-ever-lime">
                       <Target className="h-4 w-4" />
                     </button>
                   )}
@@ -336,6 +354,32 @@ const Bets: React.FC = () => {
         </div>
         </div>
         ))}
+        </div>
+      )}
+
+      {activating && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-sm rounded-ever border border-ever-line bg-ever-card p-5 text-ever-ink">
+            <h2 className="text-lg font-semibold">Make "{activating.name}" active</h2>
+            <p className="mt-1 text-sm text-ever-dim">Its tickers go on the Watchlist. Who are you watching it for? You can change this later on the bet's page, and set targets when you are ready.</p>
+            <div className="mt-3 space-y-2">
+              {portfolios.map(p => (
+                <label key={p.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={watchFor.has(p.id)}
+                    onChange={() => setWatchFor(prev => { const next = new Set(prev); if (next.has(p.id)) next.delete(p.id); else next.add(p.id); return next; })}
+                    className="accent-[var(--ever-lime)]"
+                  />
+                  {p.name}
+                </label>
+              ))}
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setActivating(null)}>Cancel</Button>
+              <Button onClick={() => setStatus(activating, 'active', Array.from(watchFor))} disabled={watchFor.size === 0}>Make active</Button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -439,7 +483,7 @@ const Bets: React.FC = () => {
                   <option value="planned">Potential — an idea I'm working up</option>
                   <option value="active">Active — I mean to buy this</option>
                 </select>
-                <p className="text-xs text-ever-dim mt-1">Only active bets put their tickers on the Buy list. A bet stays a potential bet until you make it active.</p>
+                <p className="text-xs text-ever-dim mt-1">Only active bets put their tickers on the Watchlist. A bet stays a potential bet until you make it active.</p>
               </div>
 
               <div>

@@ -22,6 +22,9 @@ router.get('/:id/prospectus', optionalAuth, async (req, res) => {
     const userId = req.user.id;
     const bet = await workshop.loadBet(userId, req.params.id);
     if (!bet) return res.status(404).json({ error: 'Bet not found' });
+    // Which portfolios the bet is watched for, explicit or inferred.
+    const allPortfolios = await require('../services/portfolios').list(userId);
+    bet.watched_for = buyPlan.watchedFor(bet, allPortfolios.map(p => p.id));
     const [positions, briefings, messages] = await Promise.all([
       // One entry per portfolio, the user's own first: the position and the
       // buy plan's progress against it.
@@ -64,7 +67,7 @@ router.get('/news', optionalAuth, async (req, res) => {
   }
 });
 
-// Everything still to buy across bets and portfolios.
+// The watchlist: every ticker in an active bet, per portfolio it is watched for.
 router.get('/buy-list', optionalAuth, async (req, res) => {
   try {
     res.json(await buyPlan.buyList(req.user.id));

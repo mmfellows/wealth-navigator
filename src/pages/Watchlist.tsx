@@ -1,16 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { authedFetch } from '../services/authRedirect';
-import { Card, Label, fmtUSD, toast } from '../components/ui';
+import { Card, fmtUSD, toast } from '../components/ui';
 import { cn } from '../lib/cn';
 import { ChevronDown, ChevronRight, Loader2, RefreshCw } from 'lucide-react';
 import { RsiReading, TickerChart, useTechnicals } from '../components/TickerChart';
 import { describeOption, PlanOption, Stage, STAGE_LABEL } from '../components/BasketPlan';
 
-// The buy list: everything still to buy, built from the bets. A ticker is
-// here because a bet's basket holds it and its target is not yet filled;
-// nothing is added to this page directly. Rows nearest (or under) their
-// entry price come first.
+// The watchlist: every ticker in an active bet, for each portfolio the bet
+// is being watched for. A ticker is here because its bet is active; nothing
+// is added to this page directly. Tickers at or under their entry price
+// come first, then those with targets, then those just being watched.
 
 interface Row {
   ticker: string;
@@ -32,9 +32,9 @@ interface Row {
   stage: Stage;
 }
 
-interface BuyListData {
+interface WatchlistData {
   rows: Row[];
-  unplanned: { ticker: string; bet_id: string; bet_name: string; price: number | null; missing_in: string[]; planned_nowhere: boolean }[];
+  unassigned: { bet_id: string; bet_name: string; tickers: string[] }[];
   totals: { remaining: number; in_buy_zone: number };
   portfolios: { id: string; name: string; is_default: boolean; cash: number | null }[];
 }
@@ -43,8 +43,8 @@ interface LegacyIdea { id: string; ticker: string; name?: string; notes?: string
 
 const price = (n: number | null | undefined) => (n == null ? '—' : `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 
-const BuyList: React.FC = () => {
-  const [data, setData] = useState<BuyListData | null>(null);
+const Watchlist: React.FC = () => {
+  const [data, setData] = useState<WatchlistData | null>(null);
   const [legacy, setLegacy] = useState<LegacyIdea[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -57,7 +57,7 @@ const BuyList: React.FC = () => {
     setError(null);
     try {
       const [listRes, ideasRes] = await Promise.all([authedFetch('/api/bets/buy-list'), authedFetch('/api/ideas')]);
-      if (!listRes.ok) throw new Error('Could not load the buy list.');
+      if (!listRes.ok) throw new Error('Could not load the watchlist.');
       setData(await listRes.json());
       setLegacy(ideasRes.ok ? await ideasRes.json() : []);
     } catch (err) {
@@ -82,19 +82,16 @@ const BuyList: React.FC = () => {
   const remaining = rows.reduce((s, r) => s + r.remaining, 0);
   const inZone = rows.filter(r => r.at_or_below_entry).length;
   const several = (data?.portfolios.length || 0) > 1;
-  // Tickers in active bets with no target: for one portfolio, the ones it
-  // is missing; for all portfolios, the ones with a target nowhere.
-  const unplanned = (data?.unplanned || []).filter(u => (portfolioId === 'all' ? u.planned_nowhere : u.missing_in.includes(portfolioId)));
   const portfolioName = data?.portfolios.find(p => p.id === portfolioId)?.name;
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-extrabold tracking-tight text-ever-ink md:text-[26px]">Buy list</h1>
+          <h1 className="text-2xl font-extrabold tracking-tight text-ever-ink md:text-[26px]">Watchlist</h1>
           <p className="mt-1 max-w-2xl text-sm text-ever-dim">
-            What is left to buy to get your active bets in play. A ticker is here because its bet is active and its target is not
-            filled; potential bets stay off this list until you make them active on the <Link to="/bets" className="text-ever-teal hover:underline">Bets</Link> page.
+            Every ticker in your active bets, for each portfolio the bet is watched for. Watch first; set a target and an entry price on the
+            bet when you are ready. Potential bets stay off this list until you make them active on the <Link to="/bets" className="text-ever-teal hover:underline">Bets</Link> page.
           </p>
         </div>
         <button onClick={load} disabled={loading} className="inline-flex items-center gap-1.5 rounded-[11px] border border-ever-line px-3 py-1.5 text-[13px] text-ever-ink hover:bg-white/5">
@@ -126,18 +123,18 @@ const BuyList: React.FC = () => {
         <>
           <Card>
             <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-[16px] font-semibold tracking-tight text-ever-ink">Getting into position</h2>
+              <h2 className="text-[16px] font-semibold tracking-tight text-ever-ink">{portfolioName ? `Watching for ${portfolioName}` : 'Watching'}</h2>
               {rows.length > 0 && (
                 <span className="font-mono text-[11px] text-ever-dim">
-                  {fmtUSD(remaining)} to deploy · {inZone} at or below entry
+                  {rows.length} ticker{rows.length === 1 ? '' : 's'} · {fmtUSD(remaining)} still to buy against targets · {inZone} at or below entry
                 </span>
               )}
             </div>
             {rows.length === 0 ? (
               <p className="text-sm text-ever-dim">
-                {portfolioName && unplanned.length > 0
-                  ? <>Nothing here for {portfolioName} yet, because none of your active bets has targets for it. A bet joins a portfolio's buy list once you set targets for that portfolio: open a bet below, choose the {portfolioName} tab in its basket and click "Set targets".</>
-                  : <>Nothing waiting. Make a bet active and set targets in its basket; anything not yet bought, and any put you have sold, shows up here.</>}
+                {portfolioName
+                  ? <>No active bet is being watched for {portfolioName}. Make a bet active on the Bets page and tick {portfolioName}, or open an active bet and add {portfolioName} under "Watching for".</>
+                  : <>Nothing here yet. Make a bet active on the Bets page and its tickers appear here.</>}
               </p>
             ) : (
               <div className="overflow-x-auto">
@@ -186,7 +183,7 @@ const BuyList: React.FC = () => {
                         <td className="py-2.5 pr-3 text-right tabular-nums text-ever-ink">{price(r.price)}</td>
                         <td className="py-2.5 pr-3 text-right tabular-nums text-ever-dim">{price(r.entry)}</td>
                         <td className={cn('py-2.5 pr-3', r.at_or_below_entry ? 'text-ever-pos' : 'text-ever-dim')}>
-                          {r.entry == null ? 'No entry price set'
+                          {r.entry == null ? '—'
                             : r.pct_from_entry == null ? 'No price'
                             : r.at_or_below_entry ? (r.pct_from_entry === 0 ? 'At your entry' : `${Math.abs(r.pct_from_entry)}% below: in range`)
                             : `${r.pct_from_entry}% above`}
@@ -197,10 +194,10 @@ const BuyList: React.FC = () => {
                         <td className="py-2.5 pr-3 text-right"><RsiReading value={tech?.rsi?.daily} /></td>
                         <td className="py-2.5 pr-3 text-right"><RsiReading value={tech?.rsi?.weekly} /></td>
                         <td className="py-2.5 pr-3 text-right tabular-nums text-ever-ink">
-                          {fmtUSD(r.remaining)}
+                          {r.target > 0 ? fmtUSD(r.remaining) : '—'}
                           {r.shares_to_buy ? <div className="text-[11.5px] text-ever-faint">about {Math.floor(r.shares_to_buy).toLocaleString()} sh</div> : null}
                         </td>
-                        <td className="py-2.5 text-right tabular-nums text-ever-dim">{fmtUSD(r.target)}</td>
+                        <td className="py-2.5 text-right tabular-nums text-ever-dim">{r.target > 0 ? fmtUSD(r.target) : <Link to={`/bets/${r.bet_id}`} className="text-ever-teal hover:underline">Set target</Link>}</td>
                       </tr>
                       {isOpen && (
                         <tr className="border-b border-ever-line/60">
@@ -218,22 +215,15 @@ const BuyList: React.FC = () => {
             )}
           </Card>
 
-          {unplanned.length > 0 && (
+          {portfolioId === 'all' && data.unassigned.length > 0 && (
             <Card>
-              <div className="mb-2 flex items-baseline justify-between gap-2">
-                <h2 className="text-[16px] font-semibold tracking-tight text-ever-ink">
-                  {portfolioName ? `In an active bet, no target for ${portfolioName}` : 'In an active bet, no target in any portfolio'}
-                </h2>
-                <Label>Set a target on the bet</Label>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {unplanned.map(u => (
-                  <Link key={`${u.bet_id}:${u.ticker}`} to={`/bets/${u.bet_id}`} className="rounded-[10px] border border-ever-line px-3 py-1.5 text-[13px] hover:bg-white/5">
-                    <span className="font-mono text-ever-ink">{u.ticker}</span>
-                    <span className="text-ever-dim"> · {u.bet_name} · {price(u.price)}</span>
-                    {technicals?.[u.ticker]?.rsi && (
-                      <span className="text-ever-dim"> · RSI <RsiReading value={technicals[u.ticker].rsi?.daily} /> daily, <RsiReading value={technicals[u.ticker].rsi?.weekly} /> weekly</span>
-                    )}
+              <h2 className="text-[16px] font-semibold tracking-tight text-ever-ink">Active, but not watched for any portfolio</h2>
+              <p className="mt-1 text-sm text-ever-dim">Open the bet and choose who you are watching it for.</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {data.unassigned.map(u => (
+                  <Link key={u.bet_id} to={`/bets/${u.bet_id}`} className="rounded-[10px] border border-ever-line px-3 py-1.5 text-[13px] hover:bg-white/5">
+                    <span className="text-ever-ink">{u.bet_name}</span>
+                    <span className="font-mono text-ever-dim"> · {u.tickers.join(' ')}</span>
                   </Link>
                 ))}
               </div>
@@ -269,4 +259,4 @@ const BuyList: React.FC = () => {
   );
 };
 
-export default BuyList;
+export default Watchlist;

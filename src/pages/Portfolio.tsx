@@ -284,7 +284,7 @@ const Portfolio: React.FC = () => {
                   <div className="border-t border-ever-line">
                     {bucket.holdings.length === 0 ? (
                       <div className="p-6 text-center text-sm text-ever-dim">
-                        No positions yet. {bucket.bet.status === 'active' && 'Active, with nothing bought yet. See the Buy list.'}
+                        No positions yet. {bucket.bet.status === 'active' && 'Active, with nothing bought yet. See the Watchlist.'}
                       </div>
                     ) : (
                       <table className="w-full text-sm">

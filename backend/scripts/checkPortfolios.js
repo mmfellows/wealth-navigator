@@ -146,6 +146,20 @@ const throwsStatus = (fn, status) => {
     assert.equal(none.net_cost_per_share, null);
   });
 
+  await check('a bet is watched for the portfolios chosen, or inferred from its targets', () => {
+    const buyPlan = require('../services/buyPlan');
+    const ids = ['mine', 'p1', 'p2'];
+    assert.deepEqual(buyPlan.watchedFor({ portfolios: ['p1', 'gone'] }, ids), ['p1']);
+    assert.deepEqual(buyPlan.watchedFor({ portfolios: [] , plan: { p1: { AAA: { target: 1 } } } }, ids), [], 'an explicit empty list wins');
+    assert.deepEqual(buyPlan.watchedFor({ plan: { p2: { AAA: { target: 1 } }, mine: {} } }, ids), ['p2']);
+    assert.deepEqual(buyPlan.watchedFor({}, ids), []);
+    // A ticker with no target is being watched; held with no target is holding.
+    const [watching] = buyPlan.planRows({ tickers: ['AAA'] }, {}, [], { AAA: 5 }, []);
+    assert.equal(watching.stage, 'watching');
+    const [holding] = buyPlan.planRows({ tickers: ['AAA'] }, {}, [{ ticker: 'AAA', quantity: 3, current_value: 15, cost_basis_total: 12 }], { AAA: 5 }, []);
+    assert.equal(holding.stage, 'holding');
+  });
+
   await check('targets must be for tickers in the basket', () => {
     const buyPlan = require('../services/buyPlan');
     const bet = { tickers: ['AAA', 'BBB'] };

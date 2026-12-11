@@ -5,7 +5,7 @@ import RequireAuth from './components/RequireAuth';
 import Layout from './components/Layout';
 import Dashboard from './pages/Dashboard';
 import Research from './pages/Research';
-import BuyList from './pages/BuyList';
+import Watchlist from './pages/Watchlist';
 import Portfolio from './pages/Portfolio';
 import Holdings from './pages/Holdings';
 import TradeJournal from './pages/TradeJournal';
@@ -69,7 +69,7 @@ function App() {
                       <Route path="/" element={<Dashboard />} />
                       <Route path="/test" element={<TestPage />} />
                       <Route path="/research" element={<Research />} />
-                      <Route path="/ideas" element={<BuyList />} />
+                      <Route path="/ideas" element={<Watchlist />} />
                       <Route path="/portfolio" element={<Portfolio />} />
                       <Route path="/portfolios" element={<Navigate to="/portfolio" replace />} />
                       <Route path="/holdings" element={<Holdings />} />

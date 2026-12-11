@@ -30,6 +30,9 @@ interface Bet {
   catalysts?: string;
   theme?: string;
   roles?: Record<string, string>;
+  /** Ids of the portfolios the bet is watched for (explicit or inferred). */
+  watched_for?: string[];
+  portfolios?: string[];
   buy_date: string | null;
   target_sell_date: string | null;
   is_synthetic: boolean;
@@ -259,6 +262,19 @@ const BetDetail: React.FC = () => {
 
   const { bet, briefings, messages } = data;
   const plans = data.positions || [];
+  // Which portfolios the bet is watched for. Saved as an explicit list.
+  const setWatched = async (portfolioId: string, on: boolean) => {
+    const current = new Set(bet.watched_for || []);
+    if (on) current.add(portfolioId); else current.delete(portfolioId);
+    const portfolios = Array.from(current);
+    if (await saveBet({ portfolios } as Partial<Bet>)) setData(prev => (prev ? { ...prev, bet: { ...prev.bet, watched_for: portfolios } } : prev));
+  };
+  // Making a bet active commits it to portfolios: the ones chosen above,
+  // or every portfolio if none has been chosen.
+  const makeActive = async () => {
+    const chosen = (bet.watched_for || []).length ? bet.watched_for! : plans.map(p => p.portfolio.id);
+    if (await saveBet({ status: 'active', portfolios: chosen } as Partial<Bet>)) setData(prev => (prev ? { ...prev, bet: { ...prev.bet, watched_for: chosen } } : prev));
+  };
   const written = SECTIONS.filter(s => (bet[s.field] || '').trim()).length;
   const rolesWritten = bet.tickers.filter(t => (bet.roles?.[t] || '').trim()).length;
 
@@ -270,7 +286,7 @@ const BetDetail: React.FC = () => {
           <h1 className="text-2xl font-extrabold tracking-tight text-ever-ink md:text-[26px]">{bet.name}</h1>
           <span className="font-mono text-[11px] text-ever-dim">{bet.type} · {bet.status === 'planned' ? 'potential' : bet.status}</span>
           {!bet.is_synthetic && bet.status === 'planned' && (
-            <Button onClick={() => saveBet({ status: 'active' })} className="px-3 py-1 text-[12.5px]">Make active: start buying</Button>
+            <Button onClick={makeActive} className="px-3 py-1 text-[12.5px]">Make active: start watching</Button>
           )}
           {!bet.is_synthetic && bet.status === 'active' && (
             <button onClick={() => saveBet({ status: 'planned' })} className="text-[12.5px] text-ever-teal hover:underline">Move back to potential</button>
@@ -279,8 +295,27 @@ const BetDetail: React.FC = () => {
         {!bet.is_synthetic && bet.status !== 'closed' && (
           <div className="mt-1 text-[12.5px] text-ever-dim">
             {bet.status === 'planned'
-              ? 'Potential: a worked-up idea. Its tickers stay off the Buy list until you make it active.'
-              : 'Active: you mean to buy this. Its tickers are on the Buy list.'}
+              ? 'Potential: a worked-up idea. Its tickers stay off the Watchlist until you make it active.'
+              : 'Active: its tickers are on the Watchlist for the portfolios below. Targets can come later.'}
+          </div>
+        )}
+        {!bet.is_synthetic && bet.status !== 'closed' && plans.length > 1 && (
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-[12.5px] text-ever-dim">
+            <span>{bet.status === 'active' ? 'Watching for' : 'When active, watch for'}</span>
+            {plans.map(p => {
+              const on = (bet.watched_for || []).includes(p.portfolio.id);
+              return (
+                <button
+                  key={p.portfolio.id}
+                  role="switch"
+                  aria-checked={on}
+                  onClick={() => setWatched(p.portfolio.id, !on)}
+                  className={cn('rounded-full border px-2.5 py-0.5 transition', on ? 'border-ever-lime text-ever-ink' : 'border-ever-line text-ever-faint hover:text-ever-ink')}
+                >
+                  {on ? '✓ ' : ''}{p.portfolio.name}
+                </button>
+              );
+            })}
           </div>
         )}
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-ever-dim">
@@ -302,7 +337,7 @@ const BetDetail: React.FC = () => {
             <Card>
               <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                 <h2 className="text-[16px] font-semibold tracking-tight text-ever-ink">The basket and buy plan</h2>
-                <Link to="/ideas" className="text-[12.5px] text-ever-teal hover:underline">Buy list</Link>
+                <Link to="/ideas" className="text-[12.5px] text-ever-teal hover:underline">Watchlist</Link>
               </div>
               {bet.tickers.length === 0 ? (
                 <p className="text-sm text-ever-dim">No tickers on this bet yet: it is a thesis without a holding chosen. Add tickers with the pencil on the Bets page.</p>

@@ -74,6 +74,14 @@ async function ensureSyntheticCoreBet(userId) {
   return { id: ref.id, ...data };
 }
 
+// Keeps only ids of portfolios this user actually has.
+async function knownPortfolios(userId, ids) {
+  // Required lazily: the portfolios service is not needed for plain CRUD.
+  const all = await require('../services/portfolios').list(userId);
+  const known = new Set(all.map(p => p.id));
+  return ids.filter(id => known.has(id));
+}
+
 function validateBetInput(body, { isUpdate = false } = {}) {
   const errors = [];
   const out = {};
@@ -118,6 +126,12 @@ function validateBetInput(body, { isUpdate = false } = {}) {
   if (body.theme !== undefined) out.theme = (body.theme || '').toString().trim().slice(0, 80);
   if (body.risks !== undefined) out.risks = (body.risks || '').toString();
   if (body.catalysts !== undefined) out.catalysts = (body.catalysts || '').toString();
+  // Which portfolios the bet is being watched for (ids; 'mine' is the
+  // user's own). Checked against the user's real portfolios in the route.
+  if (body.portfolios !== undefined) {
+    if (!Array.isArray(body.portfolios)) errors.push('portfolios must be a list of portfolio ids');
+    else out.portfolios = Array.from(new Set(body.portfolios.map(p => String(p)))).slice(0, 20);
+  }
   if (body.roles !== undefined) {
     if (body.roles === null || typeof body.roles !== 'object' || Array.isArray(body.roles)) {
       errors.push('roles must be an object of ticker to text');
@@ -169,6 +183,7 @@ router.post('/', optionalAuth, async (req, res) => {
     if (data.type !== 'Core') {
       await assertNoTickerCollision(userId, data.tickers);
     }
+    if (data.portfolios) data.portfolios = await knownPortfolios(userId, data.portfolios);
 
     const now = new Date().toISOString();
     const doc = {
@@ -185,6 +200,7 @@ router.post('/', optionalAuth, async (req, res) => {
       risks: data.risks || '',
       catalysts: data.catalysts || '',
       roles: data.roles || {},
+      ...(data.portfolios ? { portfolios: data.portfolios } : {}),
       status: data.status || 'active',
       is_synthetic: false,
       created_at: now,
@@ -232,6 +248,8 @@ router.put('/:id', optionalAuth, async (req, res) => {
         await assertNoTickerCollision(userId, data.tickers, req.params.id);
       }
     }
+
+    if (data.portfolios) data.portfolios = await knownPortfolios(userId, data.portfolios);
 
     // The same rule on a partial update: no active bet with an empty basket.
     const nextStatus = data.status || snap.data().status;

@@ -145,7 +145,7 @@ export const ManagedPortfolioPanel: React.FC<{
       )}
       <p className="mt-3 text-[12.5px] text-ever-dim">
         Uninvested is worked out: the amount to invest{portfolio.option_income ? `, plus ${fmtUSD(portfolio.option_income)} of option premium,` : ''} less what the positions cost. To record a purchase, open the bet it belongs to and use
-        “Record a buy” in its basket, or start from the <Link to="/ideas" className="text-ever-teal hover:underline">buy list</Link>.
+        “Record a buy” in its basket, or start from the <Link to="/ideas" className="text-ever-teal hover:underline">watchlist</Link>.
       </p>
 
       <div className="mt-4">

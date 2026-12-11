@@ -110,6 +110,42 @@ const throwsStatus = (fn, status) => {
     assert.equal(buyPlan.planRows(bet, plan, [], { AAA: 22 }, [])[0].stage, 'waiting');
   });
 
+  await check('net cost is what was paid for the shares less option premium kept', () => {
+    const buyPlan = require('../services/buyPlan');
+    const trades = [
+      // Assigned put: 100 shares at 20, $60 premium kept.
+      { underlying: 'AAA', strategy: 'cash_secured_put', status: 'closed', close_method: 'assigned', contracts: 1, strike: 20, premium: 0.6 },
+      // Expired put: $40 kept, no shares.
+      { underlying: 'AAA', strategy: 'cash_secured_put', status: 'closed', close_method: 'expired', contracts: 1, strike: 18, premium: 0.4 },
+      // Bought back: took in $100, paid $30.
+      { underlying: 'AAA', strategy: 'covered_call', status: 'closed', close_method: 'bought_back', contracts: 1, strike: 25, premium: 1.0, close_price: 0.3 },
+      // Still open: $50 already received.
+      { underlying: 'AAA', strategy: 'cash_secured_put', status: 'open', contracts: 1, strike: 19, premium: 0.5, expiration: '2027-01-15' },
+      // Planned: nothing received yet. Another ticker: not counted.
+      { underlying: 'AAA', strategy: 'cash_secured_put', status: 'planned', contracts: 1, strike: 17, premium: 9, expiration: '2027-01-15' },
+      { underlying: 'ZZZ', strategy: 'cash_secured_put', status: 'open', contracts: 1, strike: 5, premium: 9, expiration: '2027-01-15' },
+    ];
+    assert.equal(buyPlan.optionPremium(trades, 'AAA'), 220);
+    // Own linked accounts: the brokerage has already lowered the basis for the assigned put.
+    assert.equal(buyPlan.optionPremium(trades, 'AAA', { brokerAdjusts: true }), 160);
+
+    const holdings = [{ ticker: 'AAA', quantity: 100, current_value: 2100, cost_basis_total: 2000 }];
+    const [row] = buyPlan.planRows({ tickers: ['AAA'] }, { AAA: { target: 5000, entry: null } }, holdings, { AAA: 21 }, trades);
+    assert.equal(row.bought, 2000);
+    assert.equal(row.option_premium, 220);
+    assert.equal(row.net_cost, 1780);
+    assert.equal(row.net_cost_per_share, 17.8);
+    assert.equal(row.cost_per_share, 20);
+    // Progress against the target still counts what was paid for shares, not the net.
+    assert.equal(row.remaining, 3000);
+    // Only options still in play are listed on the row.
+    assert.deepEqual(row.options.map(o => o.status).sort(), ['open', 'planned']);
+    // Premium with no shares bought is money in.
+    const [none] = buyPlan.planRows({ tickers: ['AAA'] }, {}, [], { AAA: 21 }, [trades[1]]);
+    assert.equal(none.net_cost, -40);
+    assert.equal(none.net_cost_per_share, null);
+  });
+
   await check('targets must be for tickers in the basket', () => {
     const buyPlan = require('../services/buyPlan');
     const bet = { tickers: ['AAA', 'BBB'] };

@@ -61,6 +61,10 @@ export interface PlanRow {
   pct_from_entry: number | null;
   at_or_below_entry: boolean;
   options: PlanOption[];
+  option_premium: number;
+  net_cost: number;
+  net_cost_per_share: number | null;
+  cost_per_share: number | null;
   pledged_to_puts: number;
   remaining_after_puts: number;
   stage: Stage;
@@ -69,7 +73,7 @@ export interface PlanRow {
 export interface PortfolioPlan {
   portfolio: { id: string; name: string; is_default: boolean; cash: number | null };
   rows: PlanRow[];
-  totals: { target: number; bought: number; remaining: number; value: number };
+  totals: { target: number; bought: number; remaining: number; value: number; option_premium?: number; net_cost?: number };
 }
 
 const inputClass = 'w-full rounded-lg border border-ever-line bg-ever-bg px-3 py-1.5 text-sm text-ever-ink placeholder-ever-faint focus:border-ever-lime focus:outline-none';
@@ -258,6 +262,7 @@ export const BasketPlan: React.FC<{
           ? <>Plan for {plan.portfolio.name}: <span className="text-ever-ink">{fmtUSD(plan.totals.bought)}</span> bought of <span className="text-ever-ink">{fmtUSD(plan.totals.target)}</span>, {fmtUSD(plan.totals.remaining)} to go.</>
           : <>No targets for {plan.portfolio.name} yet. Set how much you want in each company and the price you would like to pay.</>}
         {managed && plan.portfolio.cash != null && <> {fmtUSD(plan.portfolio.cash)} uninvested in this portfolio.</>}
+        {plan.totals.option_premium ? <> Option premium kept on this bet: {fmtUSD(plan.totals.option_premium)}; net cost {fmtUSD(plan.totals.net_cost)}.</> : null}
       </div>
 
       {!active && (
@@ -292,6 +297,21 @@ export const BasketPlan: React.FC<{
               {!editing && row.target > 0 && (
                 <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-ever-track" aria-hidden>
                   <div className="h-full rounded-full bg-ever-lime" style={{ width: `${pct}%` }} />
+                </div>
+              )}
+
+              {/* What this ticker has cost in full: paid for shares, less option premium kept. */}
+              {!editing && (row.shares_held > 0 || row.option_premium !== 0) && (
+                <div className="mt-1.5 text-[12.5px] text-ever-dim">
+                  {row.shares_held > 0 ? (
+                    <>Paid <span className="text-ever-ink">{fmtUSD(row.bought)}</span> for {row.shares_held.toLocaleString()} shares{row.cost_per_share != null ? ` (${price(row.cost_per_share)} each)` : ''}</>
+                  ) : 'No shares yet'}
+                  {row.option_premium !== 0 && (
+                    <>
+                      {' · '}option premium kept <span className="text-ever-ink">{fmtUSD(row.option_premium)}</span>
+                      {row.shares_held > 0 && <>{' · '}net cost <span className="text-ever-ink">{fmtUSD(row.net_cost)}</span>{row.net_cost_per_share != null ? ` (${price(row.net_cost_per_share)} each)` : ''}</>}
+                    </>
+                  )}
                 </div>
               )}
 

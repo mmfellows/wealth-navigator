@@ -84,10 +84,30 @@ function stageOf(row) {
   return 'waiting';
 }
 
+// Option premium kept on a ticker: what was taken in for every option sold
+// (still open or closed), less anything paid to buy one back. Planned
+// options have earned nothing yet.
+//
+// `brokerAdjusts` is for the investor's own linked accounts, where the
+// brokerage already lowers the cost basis of shares acquired through an
+// assigned put by that put's premium; counting it again here would double
+// it, so assigned puts are left out. Pure.
+function optionPremium(trades, ticker, { brokerAdjusts = false } = {}) {
+  let total = 0;
+  for (const t of trades) {
+    if (t.underlying !== ticker || t.status === 'planned') continue;
+    if (brokerAdjusts && t.strategy === 'cash_secured_put' && t.close_method === 'assigned') continue;
+    const shares = 100 * (t.contracts || 0);
+    total += (t.premium || 0) * shares;
+    if (t.close_method === 'bought_back') total -= (t.close_price || 0) * shares;
+  }
+  return total;
+}
+
 // One row per ticker in the basket for one portfolio. Pure: `holdings` are
 // that portfolio's holdings bucketed into this bet, `prices` a ticker map,
-// `trades` that portfolio's open and planned option trades.
-function planRows(bet, portfolioPlan, holdings, prices, trades = []) {
+// `trades` every option trade in that portfolio (open, planned and closed).
+function planRows(bet, portfolioPlan, holdings, prices, trades = [], { brokerAdjusts = false } = {}) {
   return (bet.tickers || []).map((ticker) => {
     const mine = (holdings || []).filter(h => h.ticker === ticker);
     const shares = mine.reduce((s, h) => s + (h.quantity || 0), 0);
@@ -100,7 +120,11 @@ function planRows(bet, portfolioPlan, holdings, prices, trades = []) {
     const entry = planned?.entry ?? null;
     const price = prices?.[ticker] ?? (shares > 0 && value > 0 ? value / shares : null);
     const remaining = Math.max(0, target - bought);
-    const options = trades.filter(t => t.underlying === ticker).map(t => optionView(t, price));
+    const options = trades.filter(t => t.underlying === ticker && t.status !== 'closed').map(t => optionView(t, price));
+    // The whole story of what this ticker has cost: what was paid for the
+    // shares, less option premium kept along the way.
+    const premium = optionPremium(trades, ticker, { brokerAdjusts });
+    const netCost = bought - premium;
     // Cash already promised to open or planned puts on this ticker: money
     // that will buy the shares if the puts are assigned.
     const pledged = options.filter(o => o.strategy === 'cash_secured_put').reduce((s, o) => s + o.collateral, 0);
@@ -119,6 +143,12 @@ function planRows(bet, portfolioPlan, holdings, prices, trades = []) {
       pct_from_entry: entry && price ? round((price / entry - 1) * 100, 1) : null,
       at_or_below_entry: Boolean(entry && price && price <= entry),
       options,
+      option_premium: round(premium),
+      // Paid for the shares, less premium kept. Can be negative: premium
+      // collected with no shares bought is money in.
+      net_cost: round(netCost),
+      net_cost_per_share: shares > 0 ? round(netCost / shares) : null,
+      cost_per_share: shares > 0 && cost != null ? round(cost / shares) : null,
       pledged_to_puts: round(pledged),
       // What is left of the target once the puts' cash is counted.
       remaining_after_puts: round(Math.max(0, remaining - pledged)),
@@ -127,13 +157,12 @@ function planRows(bet, portfolioPlan, holdings, prices, trades = []) {
   });
 }
 
-// Open and planned option trades, grouped by portfolio id.
+// Every option trade, closed ones included, grouped by portfolio id.
 async function openOptionTrades(userId) {
   const snap = await db.collection('option_trades').where('user_id', '==', userId).get();
   const byPortfolio = new Map();
   for (const doc of snap.docs) {
     const t = docToObj(doc);
-    if (t.status === 'closed') continue;
     const key = t.portfolio_id || portfolios.MINE;
     byPortfolio.set(key, [...(byPortfolio.get(key) || []), t]);
   }
@@ -167,7 +196,7 @@ async function holdingsByPortfolio(userId) {
 async function planForBet(userId, bet) {
   const [views, prices, trades] = await Promise.all([holdingsByPortfolio(userId), pricesFor(bet.tickers || []), openOptionTrades(userId)]);
   return views.map(({ portfolio, holdingsFor }) => {
-    const rows = planRows(bet, bet.plan?.[portfolio.id], holdingsFor(bet.id), prices, trades.get(portfolio.id) || []);
+    const rows = planRows(bet, bet.plan?.[portfolio.id], holdingsFor(bet.id), prices, trades.get(portfolio.id) || [], { brokerAdjusts: portfolio.is_default });
     return {
       portfolio,
       rows,
@@ -176,6 +205,8 @@ async function planForBet(userId, bet) {
         bought: round(rows.reduce((s, r) => s + r.bought, 0)),
         remaining: round(rows.reduce((s, r) => s + r.remaining, 0)),
         value: round(rows.reduce((s, r) => s + r.value, 0)),
+        option_premium: round(rows.reduce((s, r) => s + r.option_premium, 0)),
+        net_cost: round(rows.reduce((s, r) => s + r.net_cost, 0)),
       },
     };
   });
@@ -209,7 +240,7 @@ async function buyList(userId) {
   for (const bet of bets) {
     const planned = new Set();
     for (const { portfolio, holdingsFor } of views) {
-      for (const row of planRows(bet, bet.plan?.[portfolio.id], holdingsFor(bet.id), prices, trades.get(portfolio.id) || [])) {
+      for (const row of planRows(bet, bet.plan?.[portfolio.id], holdingsFor(bet.id), prices, trades.get(portfolio.id) || [], { brokerAdjusts: portfolio.is_default })) {
         if (row.target > 0 || row.entry != null || row.options.length > 0) planned.add(row.ticker);
         // On the list while there is money still to deploy, or an option
         // in play that needs watching.
@@ -252,5 +283,5 @@ async function activeBetForTicker(userId, ticker) {
 }
 
 module.exports = {
-  cleanTargets, planRows, optionView, stageOf, planForBet, savePlan, buyList, betForTicker, activeBetForTicker,
+  cleanTargets, planRows, optionView, optionPremium, stageOf, planForBet, savePlan, buyList, betForTicker, activeBetForTicker,
 };

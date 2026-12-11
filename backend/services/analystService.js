@@ -244,11 +244,11 @@ async function positionWithPlan(userId, bet, portfolioId = MINE) {
   return {
     ...position,
     buy_plan: {
-      note: 'Targets and entry prices were written by the investor. target, bought and remaining are dollars; pct_from_entry is the current price against the entry price (negative means below it).',
+      note: 'Targets and entry prices were written by the investor. target, bought and remaining are dollars; pct_from_entry is the current price against the entry price (negative means below it). option_premium_kept is premium from options sold on the ticker, and net_cost_after_premium is bought less that premium.',
       total_target: plan.totals.target,
       total_bought: plan.totals.bought,
       total_remaining: plan.totals.remaining,
-      tickers: rows.map(r => ({ ticker: r.ticker, target: r.target, entry_price: r.entry, bought: r.bought, remaining: r.remaining, current_price: r.price, pct_from_entry: r.pct_from_entry })),
+      tickers: rows.map(r => ({ ticker: r.ticker, target: r.target, entry_price: r.entry, bought: r.bought, remaining: r.remaining, current_price: r.price, pct_from_entry: r.pct_from_entry, option_premium_kept: r.option_premium, net_cost_after_premium: r.net_cost })),
     },
   };
 }

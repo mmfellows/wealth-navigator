@@ -118,6 +118,29 @@ const handleReports = async (req, res) => {
 router.get('/reports', requireCronSecret, handleReports);
 router.post('/reports', requireCronSecret, handleReports);
 
+// The emailed bets digest. A daily cron; the service decides whether one is
+// due today at the chosen frequency, and a digest is sent at most once per
+// day, so a retried run cannot double-send. ?force=1 sends one regardless.
+// It researches every active bet in parallel, so it runs for a few minutes.
+const handleBetsDigest = async (req, res) => {
+  try {
+    const digest = require('../services/betDigest');
+    const force = req.query.force === '1';
+    const settings = await digest.loadSettings();
+    if (!force && !digest.isDue(new Date(), settings.frequency)) {
+      return res.json({ success: true, due: false, frequency: settings.frequency });
+    }
+    const result = await digest.runDigest({ send: true, force });
+    res.json({ success: true, due: true, result });
+  } catch (error) {
+    console.error('[cron bets-digest] failed:', error);
+    res.status(500).json({ error: error.message || 'bets digest failed' });
+  }
+};
+
+router.get('/bets-digest', requireCronSecret, handleBetsDigest);
+router.post('/bets-digest', requireCronSecret, handleBetsDigest);
+
 // Encryption-key rotation. See backend/services/encryption.js for the
 // procedure. Both routes need the cron secret; neither returns a secret value.
 router.get('/encryption-key-status', requireCronSecret, async (req, res) => {

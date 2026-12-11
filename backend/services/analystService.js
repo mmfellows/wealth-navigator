@@ -427,13 +427,13 @@ function collectSources(message, into) {
 // onEvent, runs our own tools, and resumes turns the server paused.
 //   onEvent({type:'text', text}) | ({type:'tool', name, detail})
 // Returns { text, sources, stop_reason, usage }.
-async function runAgent({ system, messages: initial, tools, handlers = {}, effort = 'high', onEvent = () => {} }) {
+async function runAgent({ system, messages: initial, tools, handlers = {}, effort = 'high', onEvent = () => {}, deadlineMs = PASS_DEADLINE_MS }) {
   const anthropic = getClient();
   const messages = [...initial];
   const sources = new Map();
   const usage = { input_tokens: 0, output_tokens: 0, web_searches: 0 };
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), PASS_DEADLINE_MS);
+  const timer = setTimeout(() => controller.abort(), deadlineMs);
   let text = '';
   let stopReason = null;
   // Whether a tool ran since the last text was written.

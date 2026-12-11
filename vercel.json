@@ -1,8 +1,14 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/index" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
   ],
   "functions": {
     "api/index.js": {
@@ -10,7 +16,17 @@
     }
   },
   "crons": [
-    { "path": "/api/internal/sync-all", "schedule": "0 */6 * * *" },
-    { "path": "/api/internal/reports", "schedule": "0 17 * * *" }
+    {
+      "path": "/api/internal/sync-all",
+      "schedule": "0 */6 * * *"
+    },
+    {
+      "path": "/api/internal/reports",
+      "schedule": "0 17 * * *"
+    },
+    {
+      "path": "/api/internal/bets-digest",
+      "schedule": "0 16 * * *"
+    }
   ]
 }

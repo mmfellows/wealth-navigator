@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import BetNews from '../components/BetNews';
+import BetDigestCard from '../components/BetDigestCard';
 import { Search, Plus, TrendingUp, Loader2, Sparkles, AlertCircle } from 'lucide-react';
 import axios from 'axios';
 import { Card, Button } from '../components/ui';
@@ -112,6 +113,8 @@ const Research: React.FC = () => {
       </div>
 
       <BetNews />
+
+      <BetDigestCard />
 
       {configError && (
         <Card className="flex items-start gap-3 p-4">

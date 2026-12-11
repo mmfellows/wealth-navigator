@@ -747,6 +747,6 @@ async function sendHistory() {
 }
 
 module.exports = {
-  TYPES, dueReports, buildReport, sendReport, mailProvider, gmailCheck, sendHistory,
+  TYPES, dueReports, buildReport, sendReport, mailProvider, gmailCheck, sendHistory, deliver, recipient,
   DIGEST_FREQUENCIES, loadSettings, saveSettings, nextSends,
 };

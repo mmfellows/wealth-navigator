@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Plus, X, CheckCircle, Edit2, Trash2, Target, Clock, Archive, AlertCircle, ArrowRight } from 'lucide-react';
+import { Plus, X, Edit2, Trash2, Target, Clock, Archive, AlertCircle, ArrowRight } from 'lucide-react';
 import { Card, Button } from '../components/ui';
 import { cn } from '../lib/cn';
 
@@ -284,16 +284,27 @@ const Bets: React.FC = () => {
                   )}
                 </div>
                 <div className="flex gap-1 ml-2">
-                  <button onClick={() => startEdit(bet)} title="Edit" className="p-1.5 text-ever-faint hover:text-ever-ink">
+                  <button onClick={() => startEdit(bet)} title="Edit" aria-label={`Edit ${bet.name}`} className="p-1.5 text-ever-faint hover:text-ever-ink">
                     <Edit2 className="h-4 w-4" />
                   </button>
+                  {/* Same icons as the tabs above: target = active, clock = potential, box = closed. */}
+                  {!bet.is_synthetic && bet.status === 'planned' && (
+                    <button onClick={() => setStatus(bet, 'active')} title="Make active" aria-label={`Make ${bet.name} active`} className="p-1.5 text-ever-faint hover:text-ever-lime">
+                      <Target className="h-4 w-4" />
+                    </button>
+                  )}
+                  {!bet.is_synthetic && bet.status === 'active' && (
+                    <button onClick={() => setStatus(bet, 'planned')} title="Move back to potential" aria-label={`Move ${bet.name} back to potential`} className="p-1.5 text-ever-faint hover:text-ever-ink">
+                      <Clock className="h-4 w-4" />
+                    </button>
+                  )}
                   {!bet.is_synthetic && bet.status !== 'closed' && (
-                    <button onClick={() => closeBet(bet)} title="Close" className="p-1.5 text-ever-faint hover:text-ever-pos">
-                      <CheckCircle className="h-4 w-4" />
+                    <button onClick={() => closeBet(bet)} title="Close" aria-label={`Close ${bet.name}`} className="p-1.5 text-ever-faint hover:text-ever-ink">
+                      <Archive className="h-4 w-4" />
                     </button>
                   )}
                   {!bet.is_synthetic && (
-                    <button onClick={() => deleteBet(bet)} title="Delete" className="p-1.5 text-ever-faint hover:text-ever-neg">
+                    <button onClick={() => deleteBet(bet)} title="Delete" aria-label={`Delete ${bet.name}`} className="p-1.5 text-ever-faint hover:text-ever-neg">
                       <Trash2 className="h-4 w-4" />
                     </button>
                   )}
@@ -316,16 +327,9 @@ const Bets: React.FC = () => {
               </div>
 
               {!bet.is_synthetic && (
-                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-                  <Link to={`/bets/${bet.id}`} className="inline-flex items-center gap-1 text-sm text-ever-teal hover:underline">
-                    {prospectusLabel(bet)} <ArrowRight className="h-3.5 w-3.5" />
-                  </Link>
-                  {bet.status !== 'closed' && (
-                    <button onClick={() => setStatus(bet, bet.status === 'planned' ? 'active' : 'planned')} className="text-sm text-ever-dim hover:text-ever-ink hover:underline">
-                      {bet.status === 'planned' ? 'Make active' : 'Move to potential'}
-                    </button>
-                  )}
-                </div>
+                <Link to={`/bets/${bet.id}`} className="mt-1.5 inline-flex items-center gap-1 text-sm text-ever-teal hover:underline">
+                  {prospectusLabel(bet)} <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
               )}
             </Card>
           ))}

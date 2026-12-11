@@ -11,6 +11,7 @@ const Anthropic = require('@anthropic-ai/sdk');
 const analyst = require('../services/analystService');
 const workshop = require('../services/betWorkshopService');
 const buyPlan = require('../services/buyPlan');
+const technicals = require('../services/technicals');
 const { optionalAuth } = require('../middleware/auth');
 
 const router = express.Router();
@@ -37,6 +38,17 @@ router.get('/:id/prospectus', optionalAuth, async (req, res) => {
   } catch (error) {
     console.error('Error loading prospectus:', error);
     res.status(500).json({ error: 'Failed to load this bet' });
+  }
+});
+
+// Price history and daily/weekly RSI for the tickers in the user's open
+// bets. ?bet=<id> limits it to one bet's basket.
+router.get('/technicals', optionalAuth, async (req, res) => {
+  try {
+    res.json(await technicals.forBets(req.user.id, typeof req.query.bet === 'string' ? req.query.bet : null));
+  } catch (error) {
+    console.error('Error loading technicals:', error);
+    res.status(500).json({ error: 'Failed to load price history' });
   }
 });
 

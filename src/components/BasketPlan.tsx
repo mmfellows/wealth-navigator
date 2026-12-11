@@ -3,6 +3,7 @@ import { authedFetch } from '../services/authRedirect';
 import { Button, fmtUSD, toast } from './ui';
 import { cn } from '../lib/cn';
 import { MoneyInput, parseMoney } from './MoneyInput';
+import { TickerChart, TrendLine, useTechnicals } from './TickerChart';
 
 // A bet's basket as a buy plan, one portfolio at a time: what each company
 // is for, how much is meant to go into it, how much has been bought, and
@@ -62,9 +63,18 @@ export const BasketPlan: React.FC<{
   const [saving, setSaving] = useState(false);
   const [buying, setBuying] = useState<string | null>(null);
   const [buy, setBuy] = useState({ shares: '', price: '', date: today() });
+  const technicals = useTechnicals(betId);
+  // Charts start open for a small basket and closed for a long one.
+  const [charts, setCharts] = useState<Set<string> | null>(null);
 
   const plan = plans.find(p => p.portfolio.id === portfolioId) || plans[0];
   if (!plan) return null;
+  const openCharts = charts ?? new Set(plan.rows.length <= 2 ? plan.rows.map(r => r.ticker) : []);
+  const toggleChart = (ticker: string) => {
+    const next = new Set(openCharts);
+    if (next.has(ticker)) next.delete(ticker); else next.add(ticker);
+    setCharts(next);
+  };
   const managed = !plan.portfolio.is_default;
 
   const startEdit = () => {
@@ -183,6 +193,18 @@ export const BasketPlan: React.FC<{
                     <span className="mb-1 block text-[12px] text-ever-dim">Buy at or below ($)</span>
                     <MoneyInput value={draft[row.ticker]?.entry ?? ''} onChange={v => setDraft({ ...draft, [row.ticker]: { ...draft[row.ticker], entry: v } })} placeholder="optional" className={inputClass} />
                   </label>
+                </div>
+              )}
+
+              <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <TrendLine tech={technicals?.[row.ticker]} />
+                <button onClick={() => toggleChart(row.ticker)} aria-expanded={openCharts.has(row.ticker)} className="text-[12.5px] text-ever-teal hover:underline">
+                  {openCharts.has(row.ticker) ? 'Hide chart' : 'Show chart'}
+                </button>
+              </div>
+              {openCharts.has(row.ticker) && (
+                <div className="mt-3 rounded-[10px] border border-ever-line p-3">
+                  <TickerChart tech={technicals?.[row.ticker]} entry={row.entry} loading={technicals === null} />
                 </div>
               )}
 

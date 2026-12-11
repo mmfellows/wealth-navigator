@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { authedFetch } from '../services/authRedirect';
 import { Card, Label, fmtUSD, toast } from '../components/ui';
 import { cn } from '../lib/cn';
-import { Loader2, RefreshCw } from 'lucide-react';
+import { ChevronDown, ChevronRight, Loader2, RefreshCw } from 'lucide-react';
+import { RsiReading, TickerChart, useTechnicals } from '../components/TickerChart';
 
 // The buy list: everything still to buy, built from the bets. A ticker is
 // here because a bet's basket holds it and its target is not yet filled;
@@ -44,6 +45,8 @@ const BuyList: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [portfolioId, setPortfolioId] = useState<string>('all');
+  const technicals = useTechnicals();
+  const [open, setOpen] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -137,14 +140,27 @@ const BuyList: React.FC = () => {
                       <th className="py-1.5 pr-3 text-right font-medium">Price</th>
                       <th className="py-1.5 pr-3 text-right font-medium">Your entry</th>
                       <th className="py-1.5 pr-3 font-medium">Against entry</th>
+                      <th className="py-1.5 pr-3 text-right font-medium">3 months</th>
+                      <th className="py-1.5 pr-3 text-right font-medium">RSI daily</th>
+                      <th className="py-1.5 pr-3 text-right font-medium">RSI weekly</th>
                       <th className="py-1.5 pr-3 text-right font-medium">Left to buy</th>
                       <th className="py-1.5 text-right font-medium">Of target</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.map(r => (
-                      <tr key={`${r.bet_id}:${r.portfolio_id}:${r.ticker}`} className="border-b border-ever-line/60">
-                        <td className="py-2.5 pr-3 font-mono text-ever-ink">{r.ticker}</td>
+                    {rows.map(r => {
+                      const key = `${r.bet_id}:${r.portfolio_id}:${r.ticker}`;
+                      const tech = technicals?.[r.ticker];
+                      const isOpen = open === key;
+                      return (
+                      <React.Fragment key={key}>
+                      <tr className="border-b border-ever-line/60">
+                        <td className="py-2.5 pr-3 font-mono text-ever-ink">
+                          <button onClick={() => setOpen(isOpen ? null : key)} aria-expanded={isOpen} title={isOpen ? 'Hide chart' : 'Show chart'} className="inline-flex items-center gap-1 hover:underline">
+                            {isOpen ? <ChevronDown className="h-3.5 w-3.5 text-ever-faint" /> : <ChevronRight className="h-3.5 w-3.5 text-ever-faint" />}
+                            {r.ticker}
+                          </button>
+                        </td>
                         <td className="py-2.5 pr-3">
                           <Link to={`/bets/${r.bet_id}`} className="text-ever-teal hover:underline">{r.bet_name}</Link>
                           {r.bet_theme && <div className="text-[11.5px] text-ever-faint">{r.bet_theme}</div>}
@@ -158,13 +174,27 @@ const BuyList: React.FC = () => {
                             : r.at_or_below_entry ? (r.pct_from_entry === 0 ? 'At your entry' : `${Math.abs(r.pct_from_entry)}% below: in range`)
                             : `${r.pct_from_entry}% above`}
                         </td>
+                        <td className="py-2.5 pr-3 text-right tabular-nums text-ever-dim">
+                          {tech?.returns?.['3m'] == null ? '—' : `${tech.returns['3m'] > 0 ? '+' : ''}${tech.returns['3m']}%`}
+                        </td>
+                        <td className="py-2.5 pr-3 text-right"><RsiReading value={tech?.rsi?.daily} /></td>
+                        <td className="py-2.5 pr-3 text-right"><RsiReading value={tech?.rsi?.weekly} /></td>
                         <td className="py-2.5 pr-3 text-right tabular-nums text-ever-ink">
                           {fmtUSD(r.remaining)}
                           {r.shares_to_buy ? <div className="text-[11.5px] text-ever-faint">about {Math.floor(r.shares_to_buy).toLocaleString()} sh</div> : null}
                         </td>
                         <td className="py-2.5 text-right tabular-nums text-ever-dim">{fmtUSD(r.target)}</td>
                       </tr>
-                    ))}
+                      {isOpen && (
+                        <tr className="border-b border-ever-line/60">
+                          <td colSpan={several ? 11 : 10} className="px-1 py-3">
+                            <TickerChart tech={tech} entry={r.entry} loading={technicals === null} />
+                          </td>
+                        </tr>
+                      )}
+                      </React.Fragment>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -182,6 +212,9 @@ const BuyList: React.FC = () => {
                   <Link key={`${u.bet_id}:${u.ticker}`} to={`/bets/${u.bet_id}`} className="rounded-[10px] border border-ever-line px-3 py-1.5 text-[13px] hover:bg-white/5">
                     <span className="font-mono text-ever-ink">{u.ticker}</span>
                     <span className="text-ever-dim"> · {u.bet_name} · {price(u.price)}</span>
+                    {technicals?.[u.ticker]?.rsi && (
+                      <span className="text-ever-dim"> · RSI <RsiReading value={technicals[u.ticker].rsi?.daily} /> daily, <RsiReading value={technicals[u.ticker].rsi?.weekly} /> weekly</span>
+                    )}
                   </Link>
                 ))}
               </div>

@@ -158,12 +158,16 @@ router.post('/', optionalAuth, async (req, res) => {
     if (!portfolio) return res.status(404).json({ error: 'Portfolio not found' });
 
     // A put is a way into a stock, so like any buy it has to belong to a
-    // bet: the underlying must be in an open bet's basket. Covered calls
+    // bet the user has made active. Covered calls
     // are written on shares already held and are not restricted.
     let bet = null;
     if (req.body.strategy === 'cash_secured_put') {
-      bet = await buyPlan.betForTicker(userId, underlying);
-      if (!bet) return res.status(409).json({ error: `${underlying} is not in any open bet. Add it to a bet's basket first, then sell the put.` });
+      try {
+        bet = await buyPlan.activeBetForTicker(userId, underlying);
+      } catch (err) {
+        if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+        throw err;
+      }
     }
 
     const now = new Date().toISOString();
@@ -283,7 +287,6 @@ router.post('/:id/close', optionalAuth, async (req, res) => {
           lookup: async (ticker) => ({ name: await stockService.getCompanyName(ticker).catch(() => ticker), price: await stockService.getStockPrice(ticker).catch(() => null) }),
           betFor: (ticker) => buyPlan.betForTicker(userId, ticker),
         });
-        await buyPlan.syncStatuses(userId);
       } catch (err) {
         console.error('Recording the assigned shares failed:', err);
         const updated = await ref.get();

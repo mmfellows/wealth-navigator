@@ -219,9 +219,10 @@ function mergeBuy(existing, buy) {
   };
 }
 
-// Records a purchase in a managed portfolio. The ticker must be in an open
-// bet's basket (`betFor(ticker)` resolves that bet or null), so every
-// position has a thesis behind it. Adds to the position if one exists.
+// Records a purchase in a managed portfolio. `betFor(ticker)` resolves the
+// bet the purchase belongs to, or throws or returns null when there is
+// none it may be bought under, so every position has a thesis behind it.
+// Adds to the position if one exists.
 async function recordBuy(userId, id, body, { lookup, betFor }) {
   const portfolio = await requireManaged(userId, id);
   const fields = cleanPosition({ ticker: body.ticker, shares: body.shares, cost_per_share: body.price, purchase_date: body.date, account: body.account });

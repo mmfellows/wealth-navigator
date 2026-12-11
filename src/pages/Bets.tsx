@@ -186,6 +186,17 @@ const Bets: React.FC = () => {
     }
   };
 
+  // Planned and active are the investor's call: active means "I mean to buy
+  // this", and puts the basket on the Buy list.
+  const setStatus = async (bet: Bet, status: BetStatus) => {
+    try {
+      await axios.put(`/api/bets/${bet.id}`, { status });
+      load();
+    } catch (err: any) {
+      setSubmitError(err.response?.data?.error || 'Failed to change the status');
+    }
+  };
+
   const closeBet = async (bet: Bet) => {
     if (!confirm(`Close "${bet.name}"? Use this when you've sold the position.`)) return;
     await axios.post(`/api/bets/${bet.id}/close`);
@@ -301,9 +312,16 @@ const Bets: React.FC = () => {
               </div>
 
               {!bet.is_synthetic && (
-                <Link to={`/bets/${bet.id}`} className="mt-1.5 inline-flex items-center gap-1 text-sm text-ever-teal hover:underline">
-                  {prospectusLabel(bet)} <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                  <Link to={`/bets/${bet.id}`} className="inline-flex items-center gap-1 text-sm text-ever-teal hover:underline">
+                    {prospectusLabel(bet)} <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                  {bet.status !== 'closed' && (
+                    <button onClick={() => setStatus(bet, bet.status === 'planned' ? 'active' : 'planned')} className="text-sm text-ever-dim hover:text-ever-ink hover:underline">
+                      {bet.status === 'planned' ? 'Make active' : 'Move to planned'}
+                    </button>
+                  )}
+                </div>
               )}
             </Card>
           ))}
@@ -410,10 +428,10 @@ const Bets: React.FC = () => {
                   onChange={e => setForm({ ...form, status: e.target.value as BetStatus })}
                   className="w-full px-3 py-2 bg-ever-bg border border-ever-line text-ever-ink rounded-lg focus:outline-none focus:border-ever-lime"
                 >
-                  <option value="planned">Planned — thesis set, not yet bought</option>
-                  <option value="active">Active — I hold positions for this</option>
+                  <option value="planned">Planned — an idea I'm working up</option>
+                  <option value="active">Active — I mean to buy this</option>
                 </select>
-                <p className="text-xs text-ever-dim mt-1">A planned bet turns active on its own once you hold something in its basket.</p>
+                <p className="text-xs text-ever-dim mt-1">Only active bets put their tickers on the Buy list. A bet stays planned until you make it active.</p>
               </div>
 
               <div>

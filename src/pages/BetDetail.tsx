@@ -269,7 +269,20 @@ const BetDetail: React.FC = () => {
         <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h1 className="text-2xl font-extrabold tracking-tight text-ever-ink md:text-[26px]">{bet.name}</h1>
           <span className="font-mono text-[11px] text-ever-dim">{bet.type} · {bet.status}</span>
+          {!bet.is_synthetic && bet.status === 'planned' && (
+            <Button onClick={() => saveBet({ status: 'active' })} className="px-3 py-1 text-[12.5px]">Make active: start buying</Button>
+          )}
+          {!bet.is_synthetic && bet.status === 'active' && (
+            <button onClick={() => saveBet({ status: 'planned' })} className="text-[12.5px] text-ever-teal hover:underline">Move back to planned</button>
+          )}
         </div>
+        {!bet.is_synthetic && bet.status !== 'closed' && (
+          <div className="mt-1 text-[12.5px] text-ever-dim">
+            {bet.status === 'planned'
+              ? 'Planned: a worked-up idea. Its tickers stay off the Buy list until you make it active.'
+              : 'Active: you mean to buy this. Its tickers are on the Buy list.'}
+          </div>
+        )}
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-ever-dim">
           <ThemeEditor value={bet.theme || ''} disabled={bet.is_synthetic} onSave={theme => saveBet({ theme })} />
           {!bet.is_synthetic && (
@@ -298,6 +311,7 @@ const BetDetail: React.FC = () => {
                   betId={bet.id}
                   plans={plans}
                   roles={bet.roles || {}}
+                  active={bet.status === 'active'}
                   onChanged={load}
                   onSaveRole={(ticker, text) => {
                     const roles = { ...(bet.roles || {}) };

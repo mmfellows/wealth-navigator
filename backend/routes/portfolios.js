@@ -48,15 +48,14 @@ router.get('/:id/positions', optionalAuth, handle('positions', async (req, res) 
 }));
 
 // Record a purchase: { ticker, shares, price, date?, account? }. The ticker
-// must be in an open bet's basket. Draws down the portfolio's uninvested
-// cash and moves a planned bet to active.
+// must be in the basket of a bet the user has made active. Draws down the
+// portfolio's uninvested cash.
 router.post('/:id/buys', optionalAuth, handle('record buy', async (req, res) => {
   const userId = req.user.id;
   const result = await portfolios.recordBuy(userId, req.params.id, req.body || {}, {
     lookup,
-    betFor: (ticker) => buyPlan.betForTicker(userId, ticker),
+    betFor: (ticker) => buyPlan.activeBetForTicker(userId, ticker),
   });
-  await buyPlan.syncStatuses(userId);
   res.status(201).json(result);
 }));
 

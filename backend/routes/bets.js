@@ -138,10 +138,6 @@ router.get('/', optionalAuth, async (req, res) => {
   try {
     const userId = req.user.id;
     await ensureSyntheticCoreBet(userId);
-    // A planned bet turns active once something in its basket is held.
-    // Required lazily: the buy plan service loads this file's bucketing.
-    await require('../services/buyPlan').syncStatuses(userId).catch(err => console.error('Bet status sync failed:', err));
-
     let query = db.collection('bets').where('user_id', '==', userId);
     if (req.query.status && BET_STATUSES.includes(req.query.status)) {
       query = query.where('status', '==', req.query.status);

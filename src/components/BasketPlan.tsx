@@ -94,10 +94,12 @@ export const BasketPlan: React.FC<{
   betId: string;
   plans: PortfolioPlan[];
   roles: Record<string, string>;
+  /** Whether the bet is active. Buys and puts are only recorded on an active bet. */
+  active: boolean;
   onSaveRole: (ticker: string, text: string) => Promise<boolean>;
   /** Called after targets are saved or a buy is recorded, to reload the bet. */
   onChanged: () => Promise<void>;
-}> = ({ betId, plans, roles, onSaveRole, onChanged }) => {
+}> = ({ betId, plans, roles, active, onSaveRole, onChanged }) => {
   const [portfolioId, setPortfolioId] = useState<string>(() => { try { return localStorage.getItem('wn_portfolio') || 'mine'; } catch { return 'mine'; } });
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Record<string, { target: string; entry: string }>>({});
@@ -258,6 +260,12 @@ export const BasketPlan: React.FC<{
         {managed && plan.portfolio.cash != null && <> {fmtUSD(plan.portfolio.cash)} uninvested in this portfolio.</>}
       </div>
 
+      {!active && (
+        <div className="mb-2 text-[12.5px] text-ever-dim">
+          This bet is planned, so nothing here is on the Buy list yet. Make it active when you mean to start buying.
+        </div>
+      )}
+
       <div className="divide-y divide-ever-line">
         {plan.rows.map(row => {
           const note = entryNote(row);
@@ -341,7 +349,7 @@ export const BasketPlan: React.FC<{
                 </div>
               ))}
 
-              {!editing && buying !== row.ticker && putFor !== row.ticker && (
+              {!editing && active && buying !== row.ticker && putFor !== row.ticker && (
                 <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12.5px]">
                   {managed && <button onClick={() => { setPutFor(null); startBuy(row); }} className="text-ever-teal hover:underline">Record a buy</button>}
                   <button onClick={() => startPut(row)} className="text-ever-teal hover:underline">Sell a put</button>

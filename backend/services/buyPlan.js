@@ -9,8 +9,11 @@
 // Progress is read from real positions: "bought" is what has been paid for
 // the ticker (cost basis; current value where the brokerage gives no basis).
 //
-// Tickers enter the app through a bet's basket. The buy list is every
-// ticker with money still to deploy, across all bets and portfolios.
+// Tickers enter the app through a bet's basket. A bet is planned until the
+// investor promotes it to active, which is their statement that they now
+// mean to buy it; nothing promotes a bet automatically. The buy list is
+// every ticker with money still to deploy, across active bets only.
+// Planned bets are a library of worked-up ideas and stay off the list.
 
 const { db, docToObj } = require('./database');
 const stockService = require('./stockService');
@@ -192,32 +195,10 @@ async function savePlan(userId, betId, portfolioId, targets) {
   return { ...bet, plan };
 }
 
-// A planned bet becomes active the first time any portfolio holds some of
-// it. Never the other way: selling out is closing the bet, which stays a
-// decision. Returns the ids promoted.
-async function syncStatuses(userId) {
-  const planned = openBets(await loadBets(userId)).filter(b => b.status === 'planned');
-  if (planned.length === 0) return [];
-  const views = await holdingsByPortfolio(userId);
-  const promoted = [];
-  const today = new Date().toISOString().slice(0, 10);
-  for (const bet of planned) {
-    const held = views.some(v => v.holdingsFor(bet.id).some(h => (h.quantity || 0) > 0));
-    if (!held) continue;
-    await db.collection('bets').doc(bet.id).update({
-      status: 'active',
-      buy_date: bet.buy_date || today,
-      updated_at: new Date().toISOString(),
-    });
-    promoted.push(bet.id);
-  }
-  return promoted;
-}
-
 // Everything still to buy, across bets and portfolios, nearest its entry
 // price first; then basket tickers that have no target anywhere.
 async function buyList(userId) {
-  const bets = openBets(await loadBets(userId));
+  const bets = openBets(await loadBets(userId)).filter(b => b.status === 'active');
   const [views, prices, trades] = await Promise.all([
     holdingsByPortfolio(userId),
     pricesFor(bets.flatMap(b => b.tickers || [])),
@@ -260,6 +241,16 @@ async function betForTicker(userId, ticker) {
   return openBets(await loadBets(userId)).find(b => (b.tickers || []).includes(symbol)) || null;
 }
 
+// The bet a new purchase or put belongs to. Throws unless the ticker is in
+// a bet the investor has made active.
+async function activeBetForTicker(userId, ticker) {
+  const symbol = String(ticker || '').trim().toUpperCase();
+  const bet = await betForTicker(userId, symbol);
+  if (!bet) throw fail(409, `${symbol} is not in any open bet. Add it to a bet's basket first.`);
+  if (bet.status !== 'active') throw fail(409, `${symbol} is in "${bet.name}", which is still planned. Make that bet active before buying into it.`);
+  return bet;
+}
+
 module.exports = {
-  cleanTargets, planRows, optionView, stageOf, planForBet, savePlan, syncStatuses, buyList, betForTicker,
+  cleanTargets, planRows, optionView, stageOf, planForBet, savePlan, buyList, betForTicker, activeBetForTicker,
 };

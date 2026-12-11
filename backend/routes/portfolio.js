@@ -4,6 +4,8 @@ const stockService = require('../services/stockService');
 const { optionalAuth } = require('../middleware/auth');
 const { ensureSyntheticCoreBet } = require('./bets');
 const { computeByBet } = require('../services/portfolioByBet');
+const portfolios = require('../services/portfolios');
+const { belongsTo } = portfolios;
 
 const router = express.Router();
 
@@ -14,7 +16,7 @@ router.get('/metrics', optionalAuth, async (req, res) => {
 
     // Get all investments
     const snapshot = await db.collection('investments').where('user_id', '==', userId).get();
-    const investments = snapshot.docs.map(docToObj);
+    const investments = snapshot.docs.map(docToObj).filter(inv => belongsTo(inv));
 
     // Update current prices
     const tickers = [...new Set(investments.map(inv => inv.ticker))];
@@ -94,7 +96,11 @@ router.get('/by-bet', optionalAuth, async (req, res) => {
     const userId = req.user.id;
     await ensureSyntheticCoreBet(userId);
     const live = String(req.query.live || '').toLowerCase() === 'true';
-    res.json(await computeByBet(userId, { live }));
+    // ?portfolio=<id> shows a managed portfolio; the default is the user's own.
+    const portfolio = await portfolios.get(userId, req.query.portfolio);
+    if (!portfolio) return res.status(404).json({ error: 'Portfolio not found' });
+    const result = await computeByBet(userId, { live, portfolioId: portfolio.id });
+    res.json({ ...result, portfolio });
   } catch (error) {
     console.error('Error in /portfolio/by-bet:', error);
     res.status(500).json({ error: 'Failed to compute portfolio by bet' });

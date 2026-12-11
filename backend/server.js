@@ -77,6 +77,7 @@ app.use('/api/quarter-reviews', require('./routes/quarterReviews'));
 app.use('/api/bets', require('./routes/betWorkshop'));
 app.use('/api/bets', require('./routes/bets'));
 app.use('/api/options', require('./routes/options'));
+app.use('/api/portfolios', require('./routes/portfolios'));
 app.use('/api/snapshot', require('./routes/snapshot'));
 app.use('/api/internal', require('./routes/internal'));
 

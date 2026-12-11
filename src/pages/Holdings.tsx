@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { usePortfolios, PortfolioSwitcher, portfolioQuery } from '../lib/portfolios';
 import axios from 'axios';
 import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
 import { Button } from '../components/ui';
@@ -72,11 +73,13 @@ const Holdings: React.FC = () => {
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
+  const { portfolios, selected, select, ready } = usePortfolios();
+
   const load = useCallback(async (live: boolean) => {
     if (live) setRefreshing(true); else setLoading(true);
     try {
       const res = await axios.get<{ buckets: Bucket[] }>(
-        `/api/portfolio/by-bet${live ? '?live=true' : ''}`
+        `/api/portfolio/by-bet${live ? '?live=true' : ''}${portfolioQuery(selected, !live)}`
       );
       const seen = new Set<string>();
       const flat: HoldingRow[] = [];
@@ -95,9 +98,10 @@ const Holdings: React.FC = () => {
       setRefreshing(false);
       setLoading(false);
     }
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected.id]);
 
-  useEffect(() => { load(false); }, [load]);
+  useEffect(() => { if (ready) load(false); }, [load, ready]);
 
   const { investments, cash } = useMemo(() => {
     const investments: HoldingRow[] = [];
@@ -265,7 +269,10 @@ const Holdings: React.FC = () => {
       <div className="flex items-end justify-between flex-wrap gap-3">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight text-ever-ink md:text-[26px]">Holdings</h1>
-          <p className="mt-1 text-sm text-ever-dim">Every position across every account.</p>
+          <p className="mt-1 text-sm text-ever-dim">
+            {selected.is_default ? 'Every position across every account.' : `Positions entered by hand for ${selected.name}. Not part of your net worth.`}
+          </p>
+          <div className="mt-3"><PortfolioSwitcher portfolios={portfolios} selected={selected} onSelect={select} disabled={loading || refreshing} /></div>
           {livePricesAt && (
             <p className="text-xs text-ever-dim mt-1">
               Live prices · {livePricesAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}

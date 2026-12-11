@@ -15,6 +15,7 @@
 const crypto = require('crypto');
 const { db, docToObj } = require('./database');
 const analyst = require('./analystService');
+const portfolios = require('./portfolios');
 
 const MODES = ['build', 'challenge'];
 // Prospectus sections a proposal may target. 'role' is one company's part
@@ -86,7 +87,7 @@ const TOOL_DEFS = {
   },
   get_bet_position: {
     name: 'get_bet_position',
-    description: 'The investor\'s current position in this bet: value, weight in their investments, cost basis and gain/loss where known, and holdings by ticker. Returns held: false when they own none of it yet.',
+    description: 'The investor\'s current position in this bet: value, weight in their investments, cost basis and gain/loss where known, and holdings by ticker. Returns held: false when they own none of it yet. If they also manage a portfolio for someone else, returns the position in each portfolio separately.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
   },
   get_latest_briefing: {
@@ -231,6 +232,19 @@ async function clearConversation(userId, betId) {
   return true;
 }
 
+// The bet's position in each of the user's portfolios. With only their own
+// portfolio this is the plain position, as before.
+async function positionsByPortfolio(userId, betId) {
+  const all = await portfolios.list(userId);
+  const positions = await Promise.all(all.map(async p => ({
+    portfolio: p.name,
+    managed_for_someone_else: !p.is_default,
+    ...(await analyst.getBetPosition(userId, betId, p.id)),
+  })));
+  if (positions.length === 1) return analyst.getBetPosition(userId, betId);
+  return { note: 'The investor runs more than one portfolio; the same bet can be held in each. Weights are within each portfolio.', portfolios: positions };
+}
+
 const notFound = (what) => Object.assign(new Error(`${what} not found`), { statusCode: 404 });
 
 // One turn of the conversation.
@@ -246,7 +260,7 @@ async function chat(userId, betId, mode, query, onEvent = () => {}) {
     ...buildRequest(bet, history, mode, query),
     handlers: {
       get_quote: ({ ticker }) => analyst.getQuote(ticker),
-      get_bet_position: () => analyst.getBetPosition(userId, betId),
+      get_bet_position: () => positionsByPortfolio(userId, betId),
       get_latest_briefing: async () => {
         const [latest] = await analyst.briefingsForBet(userId, betId, 1);
         if (!latest) return { exists: false };
@@ -310,7 +324,7 @@ async function resolveProposal(userId, betId, proposalId, action) {
 
 module.exports = {
   MODES, FIELDS, FIELD_LABELS,
-  chat, loadMessages, clearConversation, resolveProposal, loadBet,
+  chat, loadMessages, clearConversation, resolveProposal, loadBet, positionsByPortfolio,
   // exported for checks
   makeProposal, proposalPatch, prospectusBlock, buildRequest, SYSTEMS,
 };

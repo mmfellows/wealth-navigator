@@ -69,6 +69,7 @@ interface Message {
 interface Prospectus {
   bet: Bet;
   position: Position | null;
+  positions?: { portfolio: { id: string; name: string; is_default: boolean }; position: Position | null }[];
   briefings: Briefing[];
   messages: Message[];
   workshop_available: boolean;
@@ -150,6 +151,8 @@ const BetDetail: React.FC = () => {
   const [asking, setAsking] = useState(false);
   const [live, setLive] = useState<{ text: string; activity: string | null; proposals: Proposal[] } | null>(null);
   const [resolving, setResolving] = useState<string | null>(null);
+  // Which portfolio's position the basket shows.
+  const [portfolioId, setPortfolioId] = useState<string>(() => { try { return localStorage.getItem('wn_portfolio') || 'mine'; } catch { return 'mine'; } });
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
@@ -254,7 +257,12 @@ const BetDetail: React.FC = () => {
   }
   if (!data) return <div className="flex items-center gap-2 text-sm text-ever-dim"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>;
 
-  const { bet, position, briefings, messages } = data;
+  const { bet, briefings, messages } = data;
+  const positions = data.positions && data.positions.length > 0
+    ? data.positions
+    : [{ portfolio: { id: 'mine', name: 'Mine', is_default: true }, position: data.position }];
+  const shown = positions.find(p => p.portfolio.id === portfolioId) || positions[0];
+  const position = shown.position;
   const written = SECTIONS.filter(s => (bet[s.field] || '').trim()).length;
   const rolesWritten = bet.tickers.filter(t => (bet.roles?.[t] || '').trim()).length;
   const heldByTicker = new Map<string, { value: number; quantity: number }>();
@@ -301,6 +309,24 @@ const BetDetail: React.FC = () => {
                   <span className="font-mono text-[11px] text-ever-dim">{position ? 'No position yet' : 'Position unavailable'}</span>
                 )}
               </div>
+              {positions.length > 1 && (
+                <div className="mb-3 flex flex-wrap gap-1" role="tablist" aria-label="Portfolio">
+                  {positions.map(p => (
+                    <button
+                      key={p.portfolio.id}
+                      role="tab"
+                      aria-selected={p.portfolio.id === shown.portfolio.id}
+                      onClick={() => setPortfolioId(p.portfolio.id)}
+                      className={cn(
+                        'rounded-[8px] border px-2.5 py-1 text-[12.5px] transition',
+                        p.portfolio.id === shown.portfolio.id ? 'border-ever-lime text-ever-ink' : 'border-ever-line text-ever-dim hover:text-ever-ink',
+                      )}
+                    >
+                      {p.portfolio.name}{p.position?.held ? ` · ${fmtUSD(p.position.current_value)}` : ''}
+                    </button>
+                  ))}
+                </div>
+              )}
               {bet.tickers.length === 0 ? (
                 <p className="text-sm text-ever-dim">No tickers on this bet yet. Add them from the Bets page.</p>
               ) : (

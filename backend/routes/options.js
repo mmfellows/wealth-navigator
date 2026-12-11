@@ -12,6 +12,8 @@ const { db, docToObj } = require('../services/database');
 const { optionalAuth } = require('../middleware/auth');
 const stockService = require('../services/stockService');
 
+const { belongsTo } = require('../services/portfolios');
+
 const router = express.Router();
 
 const STRATEGIES = ['covered_call', 'cash_secured_put'];
@@ -100,6 +102,8 @@ router.get('/coverage', optionalAuth, async (req, res) => {
 
     for (const doc of manualSnap.docs) {
       const inv = doc.data();
+      // Shares in a portfolio managed for someone else cannot cover a call.
+      if (!belongsTo(inv)) continue;
       const ticker = (inv.ticker || '').toUpperCase();
       if (!ticker) continue;
       sharesByTicker[ticker] = (sharesByTicker[ticker] || 0) + (inv.shares || 0);

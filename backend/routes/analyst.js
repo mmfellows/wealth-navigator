@@ -54,17 +54,21 @@ router.get('/bets', async (req, res) => {
   }
 });
 
-// Body: { bet_ids?: string[] } to limit the run to some bets.
+// Body: { bet_ids?: string[], portfolio_id?: string }. bet_ids limits the
+// run to some bets; portfolio_id says whose positions the thesis checks and
+// the portfolio view read (default: the user's own).
 router.post('/runs', requireConfigured, async (req, res) => {
   try {
     const betIds = Array.isArray(req.body?.bet_ids) ? req.body.bet_ids.filter(id => typeof id === 'string') : null;
-    const run = await analyst.createRun(req.user.id, betIds);
+    const portfolioId = typeof req.body?.portfolio_id === 'string' ? req.body.portfolio_id : undefined;
+    const run = await analyst.createRun(req.user.id, betIds, portfolioId);
     if (run.bets.length === 0) {
       await analyst.deleteRun(req.user.id, run.id);
       return res.status(400).json({ error: 'There are no active bets with tickers to analyse.' });
     }
     res.status(201).json(run);
   } catch (error) {
+    if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
     console.error('Error creating analyst run:', error);
     res.status(500).json({ error: 'Failed to start the analysis' });
   }

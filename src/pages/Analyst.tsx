@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { authedFetch } from '../services/authRedirect';
 import { Button, Card, Label, toast } from '../components/ui';
 import Markdown from '../components/Markdown';
+import { usePortfolios, PortfolioSwitcher } from '../lib/portfolios';
 import {
   AlertCircle, CheckCircle2, Globe, History, Loader2, Play, Radar, RefreshCw, Send, Trash2,
 } from 'lucide-react';
@@ -37,6 +38,8 @@ interface ChatMessage { role: 'user' | 'assistant'; content: string; sources?: S
 interface Run {
   id: string;
   created_at: string;
+  portfolio_id?: string;
+  portfolio_name?: string;
   model: string;
   bets: AnalystBet[];
   briefings: Record<string, { research?: PassResult; thesis?: PassResult }>;
@@ -47,6 +50,7 @@ interface Run {
 interface RunSummary {
   id: string;
   created_at: string;
+  portfolio_name?: string;
   bets: { bet_id: string; name: string }[];
   briefed: number;
   has_portfolio: boolean;
@@ -123,6 +127,7 @@ const Analyst: React.FC = () => {
   const [asking, setAsking] = useState(false);
   const [chatLive, setChatLive] = useState<{ text: string; activity: string | null } | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const { portfolios, selected: portfolio, select: selectPortfolio } = usePortfolios();
 
   const loadRuns = useCallback(async () => {
     const res = await authedFetch('/api/analyst/runs');
@@ -238,7 +243,7 @@ const Analyst: React.FC = () => {
       const res = await authedFetch('/api/analyst/runs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bet_ids: Array.from(selected) }),
+        body: JSON.stringify({ bet_ids: Array.from(selected), portfolio_id: portfolio.id }),
       });
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new Error(body?.detail || body?.error || 'Could not start the analysis.');
@@ -376,6 +381,12 @@ const Analyst: React.FC = () => {
                     "what would prove me wrong" criteria, so the thesis check has no yardstick. <Link to="/bets" className="text-ever-teal underline">Add them on Bets</Link>.
                   </p>
                 )}
+                {portfolios.length > 1 && (
+                  <div className="mt-4">
+                    <div className="mb-1.5 text-xs text-ever-dim">Check theses against positions in</div>
+                    <PortfolioSwitcher portfolios={portfolios} selected={portfolio} onSelect={selectPortfolio} disabled={working} />
+                  </div>
+                )}
                 <Button onClick={startRun} disabled={working || selected.size === 0} className="mt-4 w-full">
                   {working ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
                   {working ? 'Analysing…' : 'Run analysis'}
@@ -398,7 +409,7 @@ const Analyst: React.FC = () => {
                   <div className="min-w-0 flex-1">
                     <div className="text-[13px] leading-snug text-ever-ink">{fmtWhen(r.created_at)}</div>
                     <div className="mt-0.5 font-mono text-[10px] text-ever-dim">
-                      {r.briefed} of {r.bets.length} bet{r.bets.length === 1 ? '' : 's'}{r.has_portfolio ? ' · portfolio' : ''}
+                      {portfolios.length > 1 ? `${r.portfolio_name || 'Mine'} · ` : ''}{r.briefed} of {r.bets.length} bet{r.bets.length === 1 ? '' : 's'}{r.has_portfolio ? ' · portfolio' : ''}
                     </div>
                   </div>
                   <button
@@ -423,7 +434,9 @@ const Analyst: React.FC = () => {
           ) : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="font-mono text-[11px] text-ever-dim">Run started {fmtWhen(run.created_at)}</div>
+                <div className="font-mono text-[11px] text-ever-dim">
+                  Run started {fmtWhen(run.created_at)}{run.portfolio_id && run.portfolio_id !== 'mine' ? ` · ${run.portfolio_name} portfolio` : ''}
+                </div>
                 {incomplete && (
                   <Button variant="ghost" onClick={() => continueRun(run)} className="px-3 py-1.5 text-[13px]">
                     <RefreshCw className="h-3.5 w-3.5" /> Finish the missing parts
@@ -435,7 +448,7 @@ const Analyst: React.FC = () => {
                 <Card>
                   <div className="mb-2 flex items-center justify-between gap-3">
                     <h2 className="text-[16px] font-semibold tracking-tight text-ever-ink">Portfolio view</h2>
-                    <Label>Across all bets</Label>
+                    <Label>{run.portfolio_id && run.portfolio_id !== 'mine' ? run.portfolio_name : 'Across all bets'}</Label>
                   </div>
                   <Pass result={run.portfolio || undefined} live={live.portfolio} />
                 </Card>

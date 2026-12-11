@@ -10,6 +10,7 @@ const express = require('express');
 const Anthropic = require('@anthropic-ai/sdk');
 const analyst = require('../services/analystService');
 const workshop = require('../services/betWorkshopService');
+const portfolios = require('../services/portfolios');
 const { optionalAuth } = require('../middleware/auth');
 
 const router = express.Router();
@@ -19,15 +20,20 @@ router.get('/:id/prospectus', optionalAuth, async (req, res) => {
     const userId = req.user.id;
     const bet = await workshop.loadBet(userId, req.params.id);
     if (!bet) return res.status(404).json({ error: 'Bet not found' });
-    const [position, briefings, messages] = await Promise.all([
-      analyst.getBetPosition(userId, bet.id).catch((err) => {
-        console.error('Prospectus position failed:', err);
-        return null;
-      }),
+    const all = await portfolios.list(userId);
+    const [positions, briefings, messages] = await Promise.all([
+      // One entry per portfolio, the user's own first.
+      Promise.all(all.map(async p => ({
+        portfolio: p,
+        position: await analyst.getBetPosition(userId, bet.id, p.id).catch((err) => {
+          console.error('Prospectus position failed:', err);
+          return null;
+        }),
+      }))),
       analyst.briefingsForBet(userId, bet.id, 12),
       workshop.loadMessages(userId, bet.id),
     ]);
-    res.json({ bet, position, briefings, messages, workshop_available: analyst.isConfigured() });
+    res.json({ bet, position: positions[0].position, positions, briefings, messages, workshop_available: analyst.isConfigured() });
   } catch (error) {
     console.error('Error loading prospectus:', error);
     res.status(500).json({ error: 'Failed to load this bet' });

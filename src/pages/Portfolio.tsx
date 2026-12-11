@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
+import { usePortfolios, PortfolioSwitcher, portfolioQuery } from '../lib/portfolios';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
 import { TrendingUp, TrendingDown, ChevronDown, ChevronRight, Plus, RefreshCw, Target } from 'lucide-react';
@@ -78,10 +79,12 @@ const Portfolio: React.FC = () => {
   const [syncing, setSyncing] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
+  const { portfolios, selected, select, ready } = usePortfolios();
+
   const load = async () => {
     setLoading(true);
     try {
-      const res = await axios.get<{ buckets: Bucket[]; totals: Totals }>('/api/portfolio/by-bet');
+      const res = await axios.get<{ buckets: Bucket[]; totals: Totals }>(`/api/portfolio/by-bet${portfolioQuery(selected)}`);
       setBuckets(res.data.buckets);
       setTotals(res.data.totals);
       // expand non-Core, non-empty buckets by default
@@ -97,7 +100,9 @@ const Portfolio: React.FC = () => {
     }
   };
 
-  useEffect(() => { load(); }, []);
+  // Reload when the portfolio changes; wait until the saved choice is known.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (ready) load(); }, [ready, selected.id]);
 
   const triggerSync = async () => {
     setSyncing(true);
@@ -134,12 +139,15 @@ const Portfolio: React.FC = () => {
         <div>
           <h1 className="text-3xl font-bold text-ever-ink">Portfolio</h1>
           <p className="text-ever-dim mt-1">Holdings grouped by bet — your investment thesis layered on real positions.</p>
+          <div className="mt-3"><PortfolioSwitcher portfolios={portfolios} selected={selected} onSelect={select} disabled={loading} /></div>
         </div>
         <div className="flex gap-2">
-          <Button variant="ghost" onClick={triggerSync} disabled={syncing}>
-            <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
-            {syncing ? 'Syncing…' : 'Sync'}
-          </Button>
+          {selected.is_default && (
+            <Button variant="ghost" onClick={triggerSync} disabled={syncing}>
+              <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+              {syncing ? 'Syncing…' : 'Sync'}
+            </Button>
+          )}
           <Link
             to="/bets"
             className="inline-flex items-center gap-2 px-4 py-2 bg-ever-lime text-ever-lime-ink font-semibold rounded-[11px] hover:brightness-95"
@@ -169,6 +177,14 @@ const Portfolio: React.FC = () => {
             <div className={`text-2xl font-bold mt-1 ${summaryColor}`}>{fmtPct(totals.pnl_pct)}</div>
           </div>
         </Card>
+      )}
+
+      {!selected.is_default && (
+        <p className="text-sm text-ever-dim">
+          {selected.name} is managed for someone else and is not part of your net worth. Positions are entered by hand on the{' '}
+          <Link to="/portfolios" className="text-ever-teal hover:underline">Portfolios page</Link>
+          {selected.cash ? `; ${fmtMoney(selected.cash)} of its cash is uninvested.` : '.'}
+        </p>
       )}
 
       {loading ? (

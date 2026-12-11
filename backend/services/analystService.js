@@ -21,6 +21,9 @@ const axios = require('axios');
 const { db, docToObj } = require('./database');
 const { computeSnapshot } = require('./snapshotService');
 const { computeByBet } = require('./portfolioByBet');
+const portfolios = require('./portfolios');
+
+const { MINE } = portfolios;
 
 const MODEL = process.env.ANALYST_MODEL || 'claude-opus-5-5';
 const MAX_TOKENS = 32000;
@@ -177,10 +180,10 @@ async function ensureCore(userId) {
 
 const isIdleCash = (h) => !h.is_retirement && ((h.type || '').toLowerCase() === 'cash' || (h.ticker || '').startsWith('CUR:'));
 
-// One bet's position as the Bets page shows it.
-async function getBetPosition(userId, betId) {
+// One bet's position as the Bets page shows it, in one portfolio.
+async function getBetPosition(userId, betId, portfolioId = MINE) {
   await ensureCore(userId);
-  const { buckets } = await computeByBet(userId);
+  const { buckets } = await computeByBet(userId, { portfolioId });
   const bucket = buckets.find(b => b.bet.id === betId);
   if (!bucket) return { held: false, note: 'No holdings are currently bucketed into this bet.' };
   // Weights use the same footing as getPortfolioExposure: idle brokerage
@@ -215,7 +218,8 @@ async function getBetPosition(userId, betId) {
 // cash outside retirement accounts is counted as cash (as the dashboard
 // does) and left out of the buckets, and every percentage says what it is
 // a share of.
-async function getPortfolioExposure(userId) {
+async function getPortfolioExposure(userId, portfolioId = MINE) {
+  if (portfolioId !== MINE) return getManagedExposure(userId, portfolioId);
   await ensureCore(userId);
   const [snapshot, byBet] = await Promise.all([computeSnapshot(userId), computeByBet(userId)]);
   const buckets = byBet.buckets.map(b => {
@@ -250,12 +254,64 @@ async function getPortfolioExposure(userId) {
   };
 }
 
+// Exposure of a portfolio managed for someone else: its hand-entered
+// positions by bet plus its uninvested cash. There is no net worth here; the
+// app does not know the rest of that person's finances.
+async function getManagedExposure(userId, portfolioId) {
+  const portfolio = await portfolios.get(userId, portfolioId);
+  if (!portfolio) return { error: 'Portfolio not found' };
+  const { buckets } = await computeByBet(userId, { portfolioId });
+  const invested = buckets.reduce((s, b) => s + (b.current_value || 0), 0);
+  const cash = portfolio.cash || 0;
+  const byTicker = new Map();
+  for (const b of buckets) {
+    for (const h of b.holdings) {
+      if (!h.ticker) continue;
+      const row = byTicker.get(h.ticker) || { ticker: h.ticker, name: h.name, value: 0 };
+      row.value += h.current_value || 0;
+      byTicker.set(h.ticker, row);
+    }
+  }
+  const largest = Array.from(byTicker.values()).sort((a, b) => b.value - a.value).slice(0, 10);
+  return {
+    portfolio: portfolio.name,
+    managed_for_someone_else: true,
+    cash: round(cash),
+    invested_total: round(invested),
+    portfolio_total: round(invested + cash),
+    pct_invested: invested + cash > 0 ? round((invested / (invested + cash)) * 100, 1) : null,
+    buckets: buckets.map(b => ({
+      name: b.bet.name,
+      type: b.bet.type,
+      tickers: Array.from(new Set(b.holdings.map(h => h.ticker).filter(Boolean))),
+      current_value: round(b.current_value),
+      pct_of_invested_total: invested > 0 ? round((b.current_value / invested) * 100, 1) : null,
+    })),
+    largest_holdings: {
+      pct_is_share_of: 'invested_total',
+      holdings: largest.map(h => ({ ticker: h.ticker, name: h.name, value: round(h.value), pct: invested > 0 ? round((h.value / invested) * 100, 1) : null })),
+    },
+    notes: [
+      `This is the "${portfolio.name}" portfolio, which the investor manages for someone else. It is separate from the investor's own money.`,
+      'Positions and cash are entered by hand, so they are as current as the last edit; values use the latest available prices.',
+      'cash is the uninvested amount set aside for this portfolio; it is not part of invested_total.',
+      'The app holds only this portfolio for that person, not their other accounts, so there is no net worth figure.',
+    ],
+  };
+}
+
 async function getIps(userId) {
   const snap = await db.collection('investment_policy_statements').where('user_id', '==', userId).limit(1).get();
   if (snap.empty) return { exists: false };
   const { user_id: _u, ...ips } = snap.docs[0].data();
   return { exists: true, ...ips };
 }
+
+// The IPS is the investor's own policy. A portfolio managed for someone
+// else has none, and theirs must not be measured against it.
+const ipsFor = (userId, portfolio) => (portfolio.is_default
+  ? getIps(userId)
+  : { exists: false, note: `The investor's IPS covers their own money. The "${portfolio.name}" portfolio is managed for someone else and has no policy statement of its own.` });
 
 const TOOL_DEFS = {
   get_quote: {
@@ -457,10 +513,17 @@ function buildResearchRequest(bet, prior = null) {
   };
 }
 
-function buildThesisRequest(bet, researchText) {
+// A line telling the model whose money a managed portfolio is. Empty for
+// the investor's own.
+const managedNote = (portfolio) => (portfolio && !portfolio.is_default
+  ? `The position figures in this run are for the "${portfolio.name}" portfolio, which the investor manages for someone else. The thesis is the investor's; the money is not.`
+  : null);
+
+function buildThesisRequest(bet, researchText, portfolio = null) {
   const content = [
     `Today is ${today()}.`,
     `Bet: ${bet.name} (${(bet.tickers || []).join(', ')}), ${HORIZONS[bet.type] || bet.type}.`,
+    ...(managedNote(portfolio) ? [managedNote(portfolio)] : []),
     '',
     '<thesis>', bet.thesis?.trim() || '(The investor has not written a thesis for this bet.)', '</thesis>',
     '',
@@ -483,11 +546,18 @@ const briefingBlock = (bet, b) => [
   '</bet>',
 ].join('\n');
 
+// The portfolio a run was made for, from what the run stored.
+const runPortfolio = (run) => ({
+  id: run.portfolio_id || MINE,
+  name: run.portfolio_name || 'Mine',
+  is_default: (run.portfolio_id || MINE) === MINE,
+});
+
 function buildPortfolioRequest(run) {
   const blocks = run.bets.map(bet => briefingBlock(bet, run.briefings?.[bet.bet_id]));
   return {
     system: PORTFOLIO_SYSTEM,
-    messages: [{ role: 'user', content: [`Today is ${today()}.`, '', 'Briefings from this run:', '', ...blocks].join('\n') }],
+    messages: [{ role: 'user', content: [`Today is ${today()}.`, ...(managedNote(runPortfolio(run)) ? [managedNote(runPortfolio(run))] : []), '', 'Briefings from this run:', '', ...blocks].join('\n') }],
     tools: [TOOL_DEFS.get_portfolio_exposure, TOOL_DEFS.get_ips, webSearch(3)],
     effort: 'medium',
   };
@@ -497,6 +567,7 @@ function buildChatRequest(run, query) {
   const blocks = run.bets.map(bet => briefingBlock(bet, run.briefings?.[bet.bet_id]));
   const context = [
     `The run was started ${String(run.created_at).slice(0, 10)}.`,
+    ...(managedNote(runPortfolio(run)) ? [managedNote(runPortfolio(run))] : []),
     '', ...blocks,
     run.portfolio?.text ? `\n<portfolio_view>\n${run.portfolio.text}\n</portfolio_view>` : '',
   ].join('\n');
@@ -533,12 +604,16 @@ async function analysableBets(userId) {
     .sort((a, b) => (a.created_at || '').localeCompare(b.created_at || ''));
 }
 
-async function createRun(userId, betIds = null) {
+async function createRun(userId, betIds = null, portfolioId = MINE) {
+  const portfolio = await portfolios.get(userId, portfolioId);
+  if (!portfolio) throw Object.assign(new Error('Portfolio not found'), { statusCode: 404 });
   let bets = await analysableBets(userId);
   if (Array.isArray(betIds) && betIds.length) bets = bets.filter(b => betIds.includes(b.id));
   const now = new Date().toISOString();
   const doc = {
     user_id: userId,
+    portfolio_id: portfolio.id,
+    portfolio_name: portfolio.name,
     model: MODEL,
     created_at: now,
     updated_at: now,
@@ -564,6 +639,8 @@ async function listRuns(userId, limit = 30) {
     .map(r => ({
       id: r.id,
       created_at: r.created_at,
+      portfolio_id: r.portfolio_id || MINE,
+      portfolio_name: r.portfolio_name || 'Mine',
       bets: (r.bets || []).map(b => ({ bet_id: b.bet_id, name: b.name })),
       briefed: Object.values(r.briefings || {}).filter(b => b?.research?.text).length,
       has_portfolio: Boolean(r.portfolio?.text),
@@ -626,8 +703,8 @@ async function briefBet(userId, runId, betId, pass, onEvent = () => {}) {
   } else {
     const research = run.briefings?.[betId]?.research?.text;
     if (!research) throw Object.assign(new Error('The research pass has not been run for this bet'), { statusCode: 409 });
-    request = buildThesisRequest(bet, research);
-    handlers = { get_bet_position: () => getBetPosition(userId, betId) };
+    request = buildThesisRequest(bet, research, runPortfolio(run));
+    handlers = { get_bet_position: () => getBetPosition(userId, betId, runPortfolio(run).id) };
   }
 
   const result = stamp(await runAgent({ ...request, handlers, onEvent }));
@@ -644,8 +721,8 @@ async function portfolioView(userId, runId, onEvent = () => {}) {
   const result = stamp(await runAgent({
     ...buildPortfolioRequest(run),
     handlers: {
-      get_portfolio_exposure: () => getPortfolioExposure(userId),
-      get_ips: () => getIps(userId),
+      get_portfolio_exposure: () => getPortfolioExposure(userId, runPortfolio(run).id),
+      get_ips: () => ipsFor(userId, runPortfolio(run)),
     },
     onEvent,
   }));
@@ -661,9 +738,9 @@ async function chat(userId, runId, query, onEvent = () => {}) {
     ...buildChatRequest(run, query),
     handlers: {
       get_quote: ({ ticker }) => getQuote(ticker),
-      get_bet_position: ({ bet_id: betId }) => (betIds.has(betId) ? getBetPosition(userId, betId) : { error: 'Unknown bet id' }),
-      get_portfolio_exposure: () => getPortfolioExposure(userId),
-      get_ips: () => getIps(userId),
+      get_bet_position: ({ bet_id: betId }) => (betIds.has(betId) ? getBetPosition(userId, betId, runPortfolio(run).id) : { error: 'Unknown bet id' }),
+      get_portfolio_exposure: () => getPortfolioExposure(userId, runPortfolio(run).id),
+      get_ips: () => ipsFor(userId, runPortfolio(run)),
     },
     onEvent,
   });
@@ -685,6 +762,6 @@ module.exports = {
   briefBet, portfolioView, chat, briefingsForBet,
   // exported for tests
   blindView, buildResearchRequest, buildThesisRequest, buildPortfolioRequest, buildChatRequest,
-  getQuote, getBetPosition, getPortfolioExposure, getIps, trimToBriefing, runAgent, setClientForTests,
+  getQuote, getBetPosition, getPortfolioExposure, getIps, runPortfolio, trimToBriefing, runAgent, setClientForTests,
   RESEARCH_HEADINGS, THESIS_HEADING, MODEL,
 };

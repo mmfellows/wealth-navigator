@@ -6,6 +6,7 @@
 
 const { db } = require('./database');
 const stockService = require('./stockService');
+const { belongsTo } = require('./portfolios');
 
 const RETIREMENT_SUBTYPES = new Set([
   '401k', '401a', '403b', 'ira', 'roth', 'roth 401k',
@@ -25,6 +26,9 @@ async function computeSnapshot(userId) {
 
   const securitiesById = new Map(securitiesSnap.docs.map(d => [d.data().security_id, d.data()]));
   const accountsById = new Map(accountsSnap.docs.map(d => [d.data().account_id, d.data()]));
+  // Positions in a portfolio managed for someone else are not this user's
+  // money: they never reach net worth, allocation or exposure.
+  const manualDocs = manualSnap.docs.filter(d => belongsTo(d.data()));
 
   // Cash = depository balances + uninvested brokerage cash (below).
   let cash = 0;
@@ -57,14 +61,14 @@ async function computeSnapshot(userId) {
 
   // Manual investments (off-platform). Best-effort live prices.
   const manualTickers = Array.from(new Set(
-    manualSnap.docs.map(d => (d.data().ticker || '').toUpperCase()).filter(Boolean)
+    manualDocs.map(d => (d.data().ticker || '').toUpperCase()).filter(Boolean)
   ));
   let livePrices = {};
   if (manualTickers.length > 0) {
     try { livePrices = await stockService.getMultiplePrices(manualTickers); } catch { /* fall back to stored */ }
   }
   let investmentsManual = 0;
-  for (const doc of manualSnap.docs) {
+  for (const doc of manualDocs) {
     const inv = doc.data();
     const price = livePrices[(inv.ticker || '').toUpperCase()] ?? inv.current_price ?? inv.purchase_price ?? 0;
     investmentsManual += (inv.shares || 0) * price;
@@ -134,7 +138,7 @@ async function computeSnapshot(userId) {
     allocation[type] = (allocation[type] || 0) + (value || 0);
   }
 
-  for (const doc of manualSnap.docs) {
+  for (const doc of manualDocs) {
     const inv = doc.data();
     const ticker = (inv.ticker || '').toUpperCase();
     const price = livePrices[ticker] ?? inv.current_price ?? inv.purchase_price ?? 0;
@@ -174,7 +178,7 @@ async function computeSnapshot(userId) {
       ?? (h.institution_price != null && h.quantity != null ? h.institution_price * h.quantity : 0);
     addExposure(ticker, sec?.name, value);
   }
-  for (const doc of manualSnap.docs) {
+  for (const doc of manualDocs) {
     const inv = doc.data();
     const ticker = (inv.ticker || '').toUpperCase();
     const price = livePrices[ticker] ?? inv.current_price ?? inv.purchase_price ?? 0;

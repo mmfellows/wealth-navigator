@@ -4,6 +4,8 @@ const { db, docToObj } = require('../services/database');
 const stockService = require('../services/stockService');
 const { optionalAuth } = require('../middleware/auth');
 
+const { belongsTo } = require('../services/portfolios');
+
 const router = express.Router();
 
 const generateId = () => randomUUID();
@@ -16,7 +18,8 @@ router.get('/', optionalAuth, async (req, res) => {
       .where('user_id', '==', userId)
       .orderBy('purchase_date', 'desc')
       .get();
-    const investments = snapshot.docs.map(docToObj);
+    // The user's own positions only; managed portfolios have their own routes.
+    const investments = snapshot.docs.map(docToObj).filter(inv => belongsTo(inv));
 
     // Update current prices
     const tickers = [...new Set(investments.map(inv => inv.ticker))];
@@ -85,7 +88,7 @@ router.put('/:id', optionalAuth, async (req, res) => {
 
     // Verify ownership
     const doc = await db.collection('investments').doc(id).get();
-    if (!doc.exists || doc.data().user_id !== userId) {
+    if (!doc.exists || doc.data().user_id !== userId || !belongsTo(doc.data())) {
       return res.status(404).json({ error: 'Investment not found' });
     }
 
@@ -119,7 +122,7 @@ router.delete('/:id', optionalAuth, async (req, res) => {
     const { id } = req.params;
 
     const doc = await db.collection('investments').doc(id).get();
-    if (!doc.exists || doc.data().user_id !== userId) {
+    if (!doc.exists || doc.data().user_id !== userId || !belongsTo(doc.data())) {
       return res.status(404).json({ error: 'Investment not found' });
     }
 

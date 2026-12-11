@@ -9,6 +9,7 @@
 
 const { db, docToObj } = require('./database');
 const stockService = require('./stockService');
+const { MINE, belongsTo } = require('./portfolios');
 
 // Account subtypes that auto-route into the synthetic Core bet.
 // Plaid normalizes subtypes to lowercase strings.
@@ -26,7 +27,13 @@ const isRetirementAccount = (account) => {
 // `live: true` re-prices every Plaid holding with a fresh quote; otherwise
 // the institution's stored price is used. Callers must have ensured the
 // synthetic Core bet exists (routes/bets.ensureSyntheticCoreBet).
-async function computeByBet(userId, { live = false } = {}) {
+//
+// `portfolioId` picks whose money is bucketed. The default is the user's
+// own: linked accounts plus their hand-entered positions. A managed
+// portfolio holds only its own hand-entered positions, has no retirement
+// Core, and its bets are the same bets.
+async function computeByBet(userId, { live = false, portfolioId = MINE } = {}) {
+  const own = portfolioId === MINE;
   const [betsSnap, holdingsSnap, securitiesSnap, accountsSnap, manualSnap] = await Promise.all([
     db.collection('bets').where('user_id', '==', userId).get(),
     db.collection('plaid_holdings').where('user_id', '==', userId).get(),
@@ -36,6 +43,8 @@ async function computeByBet(userId, { live = false } = {}) {
   ]);
 
   const bets = betsSnap.docs.map(docToObj);
+  const plaidHoldings = own ? holdingsSnap.docs : [];
+  const manualDocs = manualSnap.docs.filter(d => belongsTo(d.data(), portfolioId));
   const securitiesById = new Map(securitiesSnap.docs.map(d => [d.data().security_id, d.data()]));
   const accountsById = new Map(accountsSnap.docs.map(d => [d.data().account_id, d.data()]));
 
@@ -44,7 +53,7 @@ async function computeByBet(userId, { live = false } = {}) {
   let coreBet = null;
   const userBets = [];
   for (const bet of bets) {
-    if (bet.is_synthetic && bet.type === 'Core') { coreBet = bet; continue; }
+    if (bet.is_synthetic && bet.type === 'Core') { if (own) coreBet = bet; continue; }
     if (bet.status === 'closed') continue;
     userBets.push(bet);
     for (const t of bet.tickers || []) {
@@ -77,12 +86,12 @@ async function computeByBet(userId, { live = false } = {}) {
   // quotes for every distinct ticker.
   const useLive = Boolean(live);
   const tickersToPrice = new Set();
-  manualSnap.docs.forEach(d => {
+  manualDocs.forEach(d => {
     const inv = d.data();
     if (inv.ticker) tickersToPrice.add(inv.ticker.toUpperCase());
   });
   if (useLive) {
-    for (const doc of holdingsSnap.docs) {
+    for (const doc of plaidHoldings) {
       const sec = securitiesById.get(doc.data().security_id);
       const t = (sec?.ticker_symbol || '').toUpperCase();
       if (t && !t.startsWith('CUR:')) tickersToPrice.add(t);
@@ -96,7 +105,7 @@ async function computeByBet(userId, { live = false } = {}) {
   }
 
   // Plaid holdings → buckets
-  for (const doc of holdingsSnap.docs) {
+  for (const doc of plaidHoldings) {
     const h = doc.data();
     const sec = securitiesById.get(h.security_id);
     const acct = accountsById.get(h.account_id);
@@ -144,7 +153,7 @@ async function computeByBet(userId, { live = false } = {}) {
   }
 
   // Manual investments → buckets (off-platform holdings keep working)
-  for (const doc of manualSnap.docs) {
+  for (const doc of manualDocs) {
     const inv = doc.data();
     const ticker = (inv.ticker || '').toUpperCase();
     const price = livePrices[ticker] ?? inv.current_price ?? inv.purchase_price;

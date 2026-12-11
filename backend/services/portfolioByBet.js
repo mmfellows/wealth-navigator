@@ -203,7 +203,10 @@ async function computeByBet(userId, { live = false, portfolioId = MINE } = {}) {
   if (coreBet) buckets_out.push(finalize(buckets.get(coreBet.id)));
   for (const bet of userBets) {
     const b = buckets.get(bet.id);
-    if (b.holdings.length > 0 || bet.status === 'planned') buckets_out.push(finalize(b));
+    // A bet shows here when it holds something, or when it is active (the
+    // user means to buy it, so an empty row is a prompt). Potential bets
+    // with nothing bought stay off the page.
+    if (b.holdings.length > 0 || bet.status === 'active') buckets_out.push(finalize(b));
   }
   if (unallocated.holdings.length > 0) buckets_out.push(finalize(unallocated));
 

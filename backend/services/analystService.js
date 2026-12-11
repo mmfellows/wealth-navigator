@@ -321,6 +321,8 @@ async function runAgent({ system, messages: initial, tools, handlers = {}, effor
   const timer = setTimeout(() => controller.abort(), PASS_DEADLINE_MS);
   let text = '';
   let stopReason = null;
+  // Whether a tool ran since the last text was written.
+  let toolSinceText = false;
 
   try {
     for (let turn = 0; turn < MAX_TURNS; turn++) {
@@ -345,11 +347,16 @@ async function runAgent({ system, messages: initial, tools, handlers = {}, effor
         if (event.type === 'content_block_start') {
           const b = event.content_block;
           if (b.type === 'tool_use' || b.type === 'server_tool_use') pending.set(event.index, { name: b.name, json: '', input: b.input });
-          // Separate text blocks, so text written before a search never
-          // runs into the heading that follows it.
-          if (b.type === 'text' && text && !text.endsWith('\n\n')) {
-            text += '\n\n';
-            onEvent({ type: 'text', text: '\n\n' });
+          // Text written before a search must not run into the heading that
+          // follows it. Text blocks with no tool between them are one
+          // passage that the API split around its citations, so those join.
+          if (b.type !== 'text' && b.type !== 'thinking' && b.type !== 'redacted_thinking') toolSinceText = true;
+          if (b.type === 'text') {
+            if (text && toolSinceText && !text.endsWith('\n\n')) {
+              text += '\n\n';
+              onEvent({ type: 'text', text: '\n\n' });
+            }
+            toolSinceText = false;
           }
         } else if (event.type === 'content_block_delta') {
           if (event.delta.type === 'text_delta' && event.delta.text) {

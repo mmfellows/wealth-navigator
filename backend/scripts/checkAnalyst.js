@@ -150,6 +150,18 @@ const SECRET_BET = {
     assert.equal(fake.calls[0].model, analyst.MODEL);
   });
 
+  await check('text the API split around citations is joined, not broken into paragraphs', async () => {
+    const fake = scriptedClient([{ stop_reason: 'end_turn', usage: {}, content: [
+      { type: 'text', text: 'The fund holds ' },
+      { type: 'text', text: 'about 50 names' },
+      { type: 'text', text: ', per its sponsor.' },
+    ] }]);
+    analyst.setClientForTests(fake);
+    const result = await analyst.runAgent({ system: 's', messages: [{ role: 'user', content: 'go' }], tools: [] });
+    analyst.setClientForTests(null);
+    assert.equal(result.text, 'The fund holds about 50 names, per its sponsor.');
+  });
+
   await check('a refusal stops the loop without running tools', async () => {
     const fake = scriptedClient([{ stop_reason: 'refusal', usage: {}, content: [{ type: 'tool_use', id: 'x', name: 'get_quote', input: {} }] }]);
     analyst.setClientForTests(fake);

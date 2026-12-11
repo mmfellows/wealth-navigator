@@ -239,9 +239,13 @@ async function buyList(userId) {
   const unplanned = [];
   for (const bet of bets) {
     const planned = new Set();
+    const plannedIn = new Map(); // ticker -> ids of portfolios with a plan for it
     for (const { portfolio, holdingsFor } of views) {
       for (const row of planRows(bet, bet.plan?.[portfolio.id], holdingsFor(bet.id), prices, trades.get(portfolio.id) || [], { brokerAdjusts: portfolio.is_default })) {
-        if (row.target > 0 || row.entry != null || row.options.length > 0) planned.add(row.ticker);
+        if (row.target > 0 || row.entry != null || row.options.length > 0) {
+          planned.add(row.ticker);
+          plannedIn.set(row.ticker, [...(plannedIn.get(row.ticker) || []), portfolio.id]);
+        }
         // On the list while there is money still to deploy, or an option
         // in play that needs watching.
         if (row.remaining > 0 || row.options.length > 0) {
@@ -249,8 +253,13 @@ async function buyList(userId) {
         }
       }
     }
+    // A bet belongs to a portfolio once it has targets there. Tickers with
+    // no plan are listed with the portfolios they are missing from, so each
+    // portfolio's view can say what still needs a target.
     for (const ticker of bet.tickers || []) {
-      if (!planned.has(ticker)) unplanned.push({ ticker, bet_id: bet.id, bet_name: bet.name, price: round(prices[ticker] ?? null) });
+      const has = plannedIn.get(ticker) || [];
+      const missing = views.map(v => v.portfolio.id).filter(id => !has.includes(id));
+      if (missing.length) unplanned.push({ ticker, bet_id: bet.id, bet_name: bet.name, price: round(prices[ticker] ?? null), missing_in: missing, planned_nowhere: has.length === 0 });
     }
   }
   // In the buy zone first, then by distance above the entry price; rows

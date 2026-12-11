@@ -34,7 +34,7 @@ interface Row {
 
 interface BuyListData {
   rows: Row[];
-  unplanned: { ticker: string; bet_id: string; bet_name: string; price: number | null }[];
+  unplanned: { ticker: string; bet_id: string; bet_name: string; price: number | null; missing_in: string[]; planned_nowhere: boolean }[];
   totals: { remaining: number; in_buy_zone: number };
   portfolios: { id: string; name: string; is_default: boolean; cash: number | null }[];
 }
@@ -82,6 +82,10 @@ const BuyList: React.FC = () => {
   const remaining = rows.reduce((s, r) => s + r.remaining, 0);
   const inZone = rows.filter(r => r.at_or_below_entry).length;
   const several = (data?.portfolios.length || 0) > 1;
+  // Tickers in active bets with no target: for one portfolio, the ones it
+  // is missing; for all portfolios, the ones with a target nowhere.
+  const unplanned = (data?.unplanned || []).filter(u => (portfolioId === 'all' ? u.planned_nowhere : u.missing_in.includes(portfolioId)));
+  const portfolioName = data?.portfolios.find(p => p.id === portfolioId)?.name;
 
   return (
     <div className="space-y-5">
@@ -131,7 +135,9 @@ const BuyList: React.FC = () => {
             </div>
             {rows.length === 0 ? (
               <p className="text-sm text-ever-dim">
-                Nothing waiting. Make a bet active and set targets in its basket; anything not yet bought, and any put you have sold, shows up here.
+                {portfolioName && unplanned.length > 0
+                  ? <>Nothing here for {portfolioName} yet, because none of your active bets has targets for it. A bet joins a portfolio's buy list once you set targets for that portfolio: open a bet below, choose the {portfolioName} tab in its basket and click "Set targets".</>
+                  : <>Nothing waiting. Make a bet active and set targets in its basket; anything not yet bought, and any put you have sold, shows up here.</>}
               </p>
             ) : (
               <div className="overflow-x-auto">
@@ -212,14 +218,16 @@ const BuyList: React.FC = () => {
             )}
           </Card>
 
-          {data.unplanned.length > 0 && (
+          {unplanned.length > 0 && (
             <Card>
               <div className="mb-2 flex items-baseline justify-between gap-2">
-                <h2 className="text-[16px] font-semibold tracking-tight text-ever-ink">In a basket, no target yet</h2>
+                <h2 className="text-[16px] font-semibold tracking-tight text-ever-ink">
+                  {portfolioName ? `In an active bet, no target for ${portfolioName}` : 'In an active bet, no target in any portfolio'}
+                </h2>
                 <Label>Set a target on the bet</Label>
               </div>
               <div className="flex flex-wrap gap-2">
-                {data.unplanned.map(u => (
+                {unplanned.map(u => (
                   <Link key={`${u.bet_id}:${u.ticker}`} to={`/bets/${u.bet_id}`} className="rounded-[10px] border border-ever-line px-3 py-1.5 text-[13px] hover:bg-white/5">
                     <span className="font-mono text-ever-ink">{u.ticker}</span>
                     <span className="text-ever-dim"> · {u.bet_name} · {price(u.price)}</span>

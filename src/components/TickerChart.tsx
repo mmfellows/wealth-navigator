@@ -37,6 +37,19 @@ const shortDate = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(un
 const longDate = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 const monthYear = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { month: 'short', year: '2-digit' });
 
+// Round axis values covering [min, max]: steps of 1, 2, 2.5 or 5 times a
+// power of ten, about `count` of them.
+export function niceTicks(min: number, max: number, count = 4): number[] {
+  const span = max - min || Math.abs(max) || 1;
+  const raw = span / count;
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * pow).find(s => s >= raw) || raw;
+  const first = Math.floor(min / step) * step;
+  const ticks: number[] = [];
+  for (let v = first; v < max + step; v += step) ticks.push(Number(v.toFixed(6)));
+  return ticks;
+}
+
 /** What an RSI reading conventionally means, in words. */
 export function rsiLabel(value: number | null | undefined): string {
   if (value == null) return '';
@@ -117,7 +130,8 @@ export const TickerChart: React.FC<{ tech?: Technicals; entry?: number | null; l
   const lows = entry ? [...closes, entry] : closes;
   const min = Math.min(...lows);
   const max = Math.max(...lows);
-  const pad = (max - min) * 0.08 || max * 0.02;
+  const yTicks = niceTicks(min, max);
+  const decimals = yTicks.some(v => !Number.isInteger(v)) ? 2 : 0;
   // About six date labels whatever the number of points.
   const step = Math.max(1, Math.floor(points.length / 6));
   const ticks = points.filter((_, i) => i % step === 0).map(p => p.d);
@@ -153,7 +167,7 @@ export const TickerChart: React.FC<{ tech?: Technicals; entry?: number | null; l
           <LineChart data={points} syncId={syncId} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
             <CartesianGrid stroke={GRID} strokeOpacity={0.6} vertical={false} />
             <XAxis dataKey="d" ticks={ticks} tickFormatter={tickDate} tick={{ fill: DIM, fontSize: 11 }} tickLine={false} axisLine={{ stroke: GRID }} />
-            <YAxis domain={[min - pad, max + pad]} tickFormatter={(v: number) => `$${v >= 100 ? v.toFixed(0) : v.toFixed(2)}`} tick={{ fill: DIM, fontSize: 11 }} tickLine={false} axisLine={false} width={52} />
+            <YAxis domain={[yTicks[0], yTicks[yTicks.length - 1]]} ticks={yTicks} tickFormatter={(v: number) => `$${v.toFixed(decimals)}`} tick={{ fill: DIM, fontSize: 11 }} tickLine={false} axisLine={false} width={52} />
             <Tooltip content={<Tip frame={frame} />} cursor={{ stroke: DIM, strokeWidth: 1 }} isAnimationActive={false} />
             {entry ? (
               <ReferenceLine y={entry} stroke={INK} strokeDasharray="4 4" strokeOpacity={0.7} label={{ value: `Your entry ${usd(entry)}`, position: 'insideTopLeft', fill: INK, fontSize: 11 }} />
@@ -166,7 +180,7 @@ export const TickerChart: React.FC<{ tech?: Technicals; entry?: number | null; l
       <div className="mt-3 text-[11.5px] text-ever-dim">
         RSI (14) · now <RsiReading value={current} /> · under 30 is conventionally oversold, over 70 overbought
       </div>
-      <div className="h-24" role="img" aria-label={`${tech.ticker} ${frame} RSI, now ${current ?? 'unknown'}`}>
+      <div className="h-28" role="img" aria-label={`${tech.ticker} ${frame} RSI, now ${current ?? 'unknown'}`}>
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={points} syncId={syncId} margin={{ top: 6, right: 8, bottom: 0, left: 0 }}>
             <CartesianGrid stroke={GRID} strokeOpacity={0.6} vertical={false} />

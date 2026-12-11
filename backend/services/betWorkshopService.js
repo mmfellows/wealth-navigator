@@ -16,6 +16,7 @@ const crypto = require('crypto');
 const { db, docToObj } = require('./database');
 const analyst = require('./analystService');
 const portfolios = require('./portfolios');
+const technicals = require('./technicals');
 
 const MODES = ['build', 'challenge'];
 // Prospectus sections a proposal may target. 'role' is one company's part
@@ -83,6 +84,11 @@ const TOOL_DEFS = {
   get_quote: {
     name: 'get_quote',
     description: 'Current price, 52-week range and trailing 1m/3m/6m/1y price returns for a ticker.',
+    input_schema: { type: 'object', properties: { ticker: { type: 'string', description: 'Ticker symbol, e.g. NVDA' } }, required: ['ticker'], additionalProperties: false },
+  },
+  get_technicals: {
+    name: 'get_technicals',
+    description: 'Technical indicators for a ticker, computed by the app from daily closes: moving averages, daily and weekly RSI, MACD, Bollinger bands, volume, the 52-week range and support and resistance levels. For questions about timing an entry. Describe what the readings show; do not forecast from them.',
     input_schema: { type: 'object', properties: { ticker: { type: 'string', description: 'Ticker symbol, e.g. NVDA' } }, required: ['ticker'], additionalProperties: false },
   },
   get_bet_position: {
@@ -191,7 +197,7 @@ function buildRequest(bet, history, mode, query) {
     tools: [
       { type: 'web_search_20260209', name: 'web_search', max_uses: 6 },
       { type: 'web_fetch_20260209', name: 'web_fetch', max_uses: 3 },
-      TOOL_DEFS.get_quote, TOOL_DEFS.get_bet_position, TOOL_DEFS.get_latest_briefing, TOOL_DEFS.propose_prospectus_update,
+      TOOL_DEFS.get_quote, TOOL_DEFS.get_technicals, TOOL_DEFS.get_bet_position, TOOL_DEFS.get_latest_briefing, TOOL_DEFS.propose_prospectus_update,
     ],
     effort: 'medium',
   };
@@ -260,6 +266,7 @@ async function chat(userId, betId, mode, query, onEvent = () => {}) {
     ...buildRequest(bet, history, mode, query),
     handlers: {
       get_quote: ({ ticker }) => analyst.getQuote(ticker),
+      get_technicals: ({ ticker }) => technicals.readingFor(ticker),
       get_bet_position: () => positionsByPortfolio(userId, betId),
       get_latest_briefing: async () => {
         const [latest] = await analyst.briefingsForBet(userId, betId, 1);

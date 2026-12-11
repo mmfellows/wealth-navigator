@@ -40,6 +40,131 @@ function rsiSeries(closes, period = RSI_PERIOD) {
   return out;
 }
 
+// Simple moving average aligned with `values`; null until `period` values
+// exist. Pure.
+function smaSeries(values, period) {
+  const out = new Array(values.length).fill(null);
+  let sum = 0;
+  for (let i = 0; i < values.length; i++) {
+    sum += values[i];
+    if (i >= period) sum -= values[i - period];
+    if (i >= period - 1) out[i] = sum / period;
+  }
+  return out;
+}
+
+// Exponential moving average, seeded with the simple average of the first
+// `period` values. Pure.
+function emaSeries(values, period) {
+  const out = new Array(values.length).fill(null);
+  if (values.length < period) return out;
+  const k = 2 / (period + 1);
+  let ema = values.slice(0, period).reduce((a, b) => a + b, 0) / period;
+  out[period - 1] = ema;
+  for (let i = period; i < values.length; i++) {
+    ema = values[i] * k + ema * (1 - k);
+    out[i] = ema;
+  }
+  return out;
+}
+
+// MACD (12, 26, 9): the line, its signal line, the histogram, and how many
+// bars ago the line last crossed the signal. Pure.
+function macd(closes) {
+  const fast = emaSeries(closes, 12);
+  const slow = emaSeries(closes, 26);
+  const line = closes.map((_, i) => (fast[i] != null && slow[i] != null ? fast[i] - slow[i] : null));
+  const start = line.findIndex(v => v != null);
+  if (start < 0) return null;
+  const signalTail = emaSeries(line.slice(start), 9);
+  const signal = line.map((_, i) => (i >= start ? signalTail[i - start] : null));
+  const last = closes.length - 1;
+  if (signal[last] == null) return null;
+  const above = (i) => line[i] > signal[i];
+  let barsSinceCross = null;
+  for (let i = last; i > 0 && signal[i - 1] != null; i--) {
+    if (above(i) !== above(i - 1)) { barsSinceCross = last - i; break; }
+  }
+  return {
+    line: line[last],
+    signal: signal[last],
+    histogram: line[last] - signal[last],
+    line_is_above_signal: above(last),
+    bars_since_cross: barsSinceCross,
+  };
+}
+
+// Bollinger bands (20, 2) at the latest bar. percent_b is 0 at the lower
+// band and 1 at the upper. Pure.
+function bollinger(closes, period = 20, width = 2) {
+  if (closes.length < period) return null;
+  const window = closes.slice(-period);
+  const mid = window.reduce((a, b) => a + b, 0) / period;
+  const sd = Math.sqrt(window.reduce((a, b) => a + (b - mid) ** 2, 0) / period);
+  const upper = mid + width * sd;
+  const lower = mid - width * sd;
+  const price = closes[closes.length - 1];
+  return { middle: mid, upper, lower, percent_b: upper === lower ? 0.5 : (price - lower) / (upper - lower), band_width_pct: mid ? ((upper - lower) / mid) * 100 : null };
+}
+
+// Support and resistance from the last year of closes: turning points (a
+// close that is the highest or lowest of the `span` closes either side),
+// with points within `tolerance` of each other merged into one level.
+// Levels below the price are support, above it resistance, nearest first.
+// Closing prices only, so intraday spikes are not counted. Pure.
+function levels(daily, { span = 10, tolerance = 0.03, lookback = 252 } = {}) {
+  const points = daily.slice(-lookback);
+  const price = points[points.length - 1].c;
+  const pivots = [];
+  for (let i = span; i < points.length - span; i++) {
+    const window = points.slice(i - span, i + span + 1).map(p => p.c);
+    const c = points[i].c;
+    // The first bar at the extreme counts; a repeat of the same close on
+    // following days is the same turning point, not another touch.
+    const isFirst = window.indexOf(c) === span;
+    if (isFirst && (c === Math.max(...window) || c === Math.min(...window))) pivots.push(points[i]);
+  }
+  const clusters = [];
+  for (const pivot of pivots.sort((a, b) => a.c - b.c)) {
+    const last = clusters[clusters.length - 1];
+    if (last && pivot.c <= last.level * (1 + tolerance)) {
+      last.level = (last.level * last.touches + pivot.c) / (last.touches + 1);
+      last.touches += 1;
+      if (pivot.d > last.last_date) last.last_date = pivot.d;
+    } else {
+      clusters.push({ level: pivot.c, touches: 1, last_date: pivot.d });
+    }
+  }
+  const shape = (c) => ({ level: round(c.level), touches: c.touches, last_date: c.last_date, pct_from_price: round((c.level / price - 1) * 100, 1) });
+  return {
+    support: clusters.filter(c => c.level < price).sort((a, b) => b.level - a.level).slice(0, 3).map(shape),
+    resistance: clusters.filter(c => c.level > price).sort((a, b) => a.level - b.level).slice(0, 3).map(shape),
+  };
+}
+
+// Where the price sits against its 50- and 200-day averages, and when the
+// 50-day last crossed the 200-day. Pure.
+function trend(daily, ma50, ma200) {
+  const last = daily.length - 1;
+  const price = daily[last].c;
+  const vs = (ma) => (ma == null ? null : round((price / ma - 1) * 100, 1));
+  let cross = null;
+  for (let i = last; i > 0 && ma200[i - 1] != null; i--) {
+    if ((ma50[i] > ma200[i]) !== (ma50[i - 1] > ma200[i - 1])) {
+      cross = { date: daily[i].d, fifty_day_crossed: ma50[i] > ma200[i] ? 'above' : 'below' };
+      break;
+    }
+  }
+  return {
+    ma50: round(ma50[last]),
+    ma200: round(ma200[last]),
+    price_vs_ma50_pct: vs(ma50[last]),
+    price_vs_ma200_pct: vs(ma200[last]),
+    ma50_is_above_ma200: ma50[last] != null && ma200[last] != null ? ma50[last] > ma200[last] : null,
+    last_50_200_cross: cross,
+  };
+}
+
 // The Monday (UTC) of the week a date falls in, as YYYY-MM-DD.
 function weekOf(date) {
   const d = new Date(`${date}T00:00:00Z`);
@@ -64,7 +189,18 @@ function summarise(ticker, name, daily) {
   const dailyRsi = rsiSeries(closes);
   const weekly = toWeekly(daily);
   const weeklyRsi = rsiSeries(weekly.map(p => p.c));
-  const withRsi = (points, rsi) => points.map((p, i) => ({ d: p.d, c: round(p.c), rsi: round(rsi[i], 1) }));
+  // Moving averages for the charts: 50- and 200-day on daily bars, and
+  // their weekly counterparts (10 and 40 weeks) on weekly bars.
+  const ma50 = smaSeries(closes, 50);
+  const ma200 = smaSeries(closes, 200);
+  const weeklyCloses = weekly.map(p => p.c);
+  const ma10w = smaSeries(weeklyCloses, 10);
+  const ma40w = smaSeries(weeklyCloses, 40);
+  const withRsi = (points, rsi, fast, slow) => points.map((p, i) => ({ d: p.d, c: round(p.c), rsi: round(rsi[i], 1), ma_fast: round(fast[i]), ma_slow: round(slow[i]) }));
+  const volumes = daily.map(p => p.v).filter(v => v != null);
+  const avgVolume = volumes.length >= 21 ? volumes.slice(-21, -1).reduce((a, b) => a + b, 0) / 20 : null;
+  const m = macd(closes);
+  const bb = bollinger(closes);
   return {
     ticker,
     name,
@@ -75,8 +211,19 @@ function summarise(ticker, name, daily) {
     week52_low: round(Math.min(...lastYear)),
     rsi: { daily: round(dailyRsi[dailyRsi.length - 1], 1), weekly: round(weeklyRsi[weeklyRsi.length - 1], 1) },
     // The current week's bar is still forming until Friday's close.
-    daily: withRsi(daily, dailyRsi).slice(-DAILY_POINTS),
-    weekly: withRsi(weekly, weeklyRsi),
+    trend: trend(daily, ma50, ma200),
+    levels: levels(daily),
+    macd: m && { line: round(m.line, 3), signal: round(m.signal, 3), histogram: round(m.histogram, 3), line_is_above_signal: m.line_is_above_signal, bars_since_cross: m.bars_since_cross },
+    bollinger: bb && { upper: round(bb.upper), middle: round(bb.middle), lower: round(bb.lower), percent_b: round(bb.percent_b, 2), band_width_pct: round(bb.band_width_pct, 1) },
+    volume: avgVolume ? {
+      last: volumes[volumes.length - 1],
+      avg_20d: Math.round(avgVolume),
+      ratio_to_avg: round(volumes[volumes.length - 1] / avgVolume, 2),
+      // Today's bar is still filling while the market is open.
+      latest_session_may_be_partial: daily[daily.length - 1].d === new Date().toISOString().slice(0, 10),
+    } : null,
+    daily: withRsi(daily, dailyRsi, ma50, ma200).slice(-DAILY_POINTS),
+    weekly: withRsi(weekly, weeklyRsi, ma10w, ma40w),
   };
 }
 
@@ -89,10 +236,11 @@ async function fetchDaily(ticker) {
   const result = data?.chart?.result?.[0];
   const stamps = result?.timestamp || [];
   const closes = result?.indicators?.quote?.[0]?.close || [];
+  const volumes = result?.indicators?.quote?.[0]?.volume || [];
   const daily = [];
   for (let i = 0; i < stamps.length; i++) {
     if (closes[i] == null) continue;
-    daily.push({ d: new Date(stamps[i] * 1000).toISOString().slice(0, 10), c: closes[i] });
+    daily.push({ d: new Date(stamps[i] * 1000).toISOString().slice(0, 10), c: closes[i], v: volumes[i] ?? null });
   }
   return { name: result?.meta?.longName || result?.meta?.shortName || ticker, daily };
 }
@@ -129,4 +277,22 @@ async function forBets(userId, betId = null) {
   return out;
 }
 
-module.exports = { forBets, forTicker, rsiSeries, toWeekly, weekOf, summarise };
+// The figures without the chart series: what the analyst reads.
+async function readingFor(ticker) {
+  const data = await forTicker(ticker);
+  if (data.error) return data;
+  const { daily: _d, weekly: _w, ...reading } = data;
+  return {
+    ...reading,
+    notes: [
+      'All figures are computed by the app from daily closing prices (Yahoo Finance), two years of history. Levels are on a closing basis.',
+      'rsi is the 14-period Wilder RSI on daily and on weekly bars; the latest weekly bar is still forming until Friday.',
+      'macd is 12/26/9 on daily closes; bars_since_cross counts trading days since the line last crossed its signal line.',
+      'bollinger is 20-day, 2 standard deviations; percent_b is 0 at the lower band and 1 at the upper.',
+      'levels are turning points in the last year of closes, merged when within 3%; touches is how many turning points formed the level.',
+      'volume.ratio_to_avg compares the latest session to the average of the 20 before it. When latest_session_may_be_partial is true the session is still trading, so do not read a low ratio as light volume.',
+    ],
+  };
+}
+
+module.exports = { forBets, forTicker, readingFor, rsiSeries, smaSeries, emaSeries, macd, bollinger, levels, trend, toWeekly, weekOf, summarise };

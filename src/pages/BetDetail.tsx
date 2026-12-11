@@ -106,6 +106,7 @@ function activityLabel(name: string, detail: string | null): string {
     case 'web_search': return detail ? `Searching: ${detail}` : 'Searching the web…';
     case 'web_fetch': return detail ? `Reading ${hostOf(detail)}` : 'Reading a page…';
     case 'get_quote': return detail ? `Getting the price of ${detail}` : 'Getting prices…';
+    case 'get_technicals': return detail ? `Reading the chart for ${detail}` : 'Reading the charts…';
     case 'get_bet_position': return 'Reading your position…';
     case 'get_latest_briefing': return 'Reading the latest analyst briefing…';
     case 'propose_prospectus_update': return 'Writing a proposed change…';

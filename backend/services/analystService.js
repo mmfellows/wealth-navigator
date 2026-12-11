@@ -22,6 +22,7 @@ const { db, docToObj } = require('./database');
 const { computeSnapshot } = require('./snapshotService');
 const { computeByBet } = require('./portfolioByBet');
 const portfolios = require('./portfolios');
+const technicals = require('./technicals');
 
 const { MINE } = portfolios;
 
@@ -40,7 +41,7 @@ const isConfigured = () => Boolean(process.env.ANTHROPIC_API_KEY);
 // Lets the check script drive the loop with a scripted client.
 function setClientForTests(fake) { client = fake; }
 
-const RESEARCH_HEADINGS = ['What changed', 'Risks', 'Opportunities', 'Upcoming catalysts', 'Industry trends', 'Macro sensitivities'];
+const RESEARCH_HEADINGS = ['What changed', 'Risks', 'Opportunities', 'Upcoming catalysts', 'Industry trends', 'Macro sensitivities', 'Technical picture'];
 const THESIS_HEADING = 'Thesis check';
 const HORIZONS = {
   Long: 'multi-year holding period',
@@ -87,7 +88,11 @@ Dated events in roughly the next six months: earnings, product or regulatory dec
 What is changing for the sector and the main competitors.
 
 ## Macro sensitivities
-Rates, the dollar, commodities, trade and regulatory policy, and any other macro factor that matters here. For each, say which direction of change helps or hurts and why, and where that factor stands now.`;
+Rates, the dollar, commodities, trade and regulatory policy, and any other macro factor that matters here. For each, say which direction of change helps or hurts and why, and where that factor stands now.
+
+## Technical picture
+Call get_technicals for each ticker and describe what the price chart shows, per ticker, in three or four bullets: the trend (price against its 50- and 200-day averages, and which average is on top), momentum (daily and weekly RSI, MACD against its signal line), where the price sits in its 52-week range and Bollinger bands, and the nearest support and resistance levels with how many times each has held. Every number in this section comes from the tool; do not search for chart commentary or compute indicators yourself.
+This section describes; it does not forecast. Say what a reading is conventionally taken to mean ("an RSI under 30 is conventionally read as oversold") without saying what the price will do, and do not call anything a buy or sell signal. Technical readings bear on the timing of an entry, not on whether the business case is right, and the section should not be used as evidence for or against anything in the sections above.`;
 
 const THESIS_SYSTEM = `${RULES}
 
@@ -102,6 +107,7 @@ Write exactly one section:
 - **Evidence against** it.
 - **Invalidation criteria:** take each criterion the investor wrote and state whether it is met, partly met or not met, with the evidence. If they wrote none, say so in one line and note that there is no pre-set yardstick for this bet.
 - **Position context:** size and weight from the tool, stated factually.
+- **Entry plan:** if the tool returns a buy plan, state for each ticker with a target how much is bought and how much remains, and where the current price sits against the investor's entry price and against the nearest support and resistance from the research briefing's Technical picture. This is a statement of where things stand against the plan they wrote, never a suggestion to act on it. If there is no plan, leave this bullet out.
 - **Not yet known:** what would most change this assessment and when it might become known.
 
 A criterion being met is a fact to report clearly at the top of the section. It is still not a recommendation.`;
@@ -212,6 +218,28 @@ async function getBetPosition(userId, betId, portfolioId = MINE) {
   };
 }
 
+// The position plus the investor's buy plan for this bet in one portfolio:
+// per ticker, the target, the entry price, what is bought and what remains.
+// Only the thesis pass sees this; the research pass stays blind to it.
+async function positionWithPlan(userId, bet, portfolioId = MINE) {
+  const position = await getBetPosition(userId, bet.id, portfolioId);
+  // Required lazily: the buy plan service is not needed by the blind pass.
+  const plans = await require('./buyPlan').planForBet(userId, bet);
+  const plan = plans.find(p => p.portfolio.id === portfolioId);
+  const rows = (plan?.rows || []).filter(r => r.target > 0 || r.entry != null);
+  if (rows.length === 0) return { ...position, buy_plan: null };
+  return {
+    ...position,
+    buy_plan: {
+      note: 'Targets and entry prices were written by the investor. target, bought and remaining are dollars; pct_from_entry is the current price against the entry price (negative means below it).',
+      total_target: plan.totals.target,
+      total_bought: plan.totals.bought,
+      total_remaining: plan.totals.remaining,
+      tickers: rows.map(r => ({ ticker: r.ticker, target: r.target, entry_price: r.entry, bought: r.bought, remaining: r.remaining, current_price: r.price, pct_from_entry: r.pct_from_entry })),
+    },
+  };
+}
+
 // Portfolio-wide exposure. Core is reported as one total, never by holding.
 //
 // Everything here is on one footing so the figures add up: idle brokerage
@@ -319,9 +347,14 @@ const TOOL_DEFS = {
     description: 'Current price, 52-week range and trailing 1m/3m/6m/1y price returns for a ticker. Use this for price facts instead of searching for them.',
     input_schema: { type: 'object', properties: { ticker: { type: 'string', description: 'Ticker symbol, e.g. NVDA' } }, required: ['ticker'], additionalProperties: false },
   },
+  get_technicals: {
+    name: 'get_technicals',
+    description: 'Technical indicators for a ticker, computed by the app from two years of daily closes: 50- and 200-day moving averages and the price against them, the last 50/200-day cross, daily and weekly RSI(14), MACD(12,26,9), Bollinger bands(20,2), volume against its 20-day average, the 52-week range, trailing returns, and support and resistance levels. Read the notes field for how each is defined.',
+    input_schema: { type: 'object', properties: { ticker: { type: 'string', description: 'Ticker symbol, e.g. NVDA' } }, required: ['ticker'], additionalProperties: false },
+  },
   get_bet_position: {
     name: 'get_bet_position',
-    description: 'The investor\'s position in this bet: current value, weight in their investments, cost basis and gain/loss where the brokerage reports it, and the holdings by ticker.',
+    description: 'The investor\'s position in this bet: current value, weight in their investments, cost basis and gain/loss where the brokerage reports it, the holdings by ticker, and their buy plan (a target and an entry price per ticker, with how much is bought and how much remains) where they have set one.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
   },
   get_bet_position_by_id: {
@@ -508,7 +541,7 @@ function buildResearchRequest(bet, prior = null) {
   return {
     system: RESEARCH_SYSTEM,
     messages: [{ role: 'user', content: lines.join('\n') }],
-    tools: [webSearch(8), webFetch(4), TOOL_DEFS.get_quote],
+    tools: [webSearch(8), webFetch(4), TOOL_DEFS.get_quote, TOOL_DEFS.get_technicals],
     effort: 'medium',
   };
 }
@@ -578,7 +611,7 @@ function buildChatRequest(run, query) {
   return {
     system: `${CHAT_SYSTEM}\n\n${context}`,
     messages: [...history, { role: 'user', content: `Today is ${today()}.\n\n${query}` }],
-    tools: [webSearch(5), webFetch(3), TOOL_DEFS.get_quote, TOOL_DEFS.get_bet_position_by_id, TOOL_DEFS.get_portfolio_exposure, TOOL_DEFS.get_ips],
+    tools: [webSearch(5), webFetch(3), TOOL_DEFS.get_quote, TOOL_DEFS.get_technicals, TOOL_DEFS.get_bet_position_by_id, TOOL_DEFS.get_portfolio_exposure, TOOL_DEFS.get_ips],
     effort: 'medium',
   };
 }
@@ -699,12 +732,17 @@ async function briefBet(userId, runId, betId, pass, onEvent = () => {}) {
   let handlers;
   if (pass === 'research') {
     request = buildResearchRequest(bet, await priorResearch(userId, betId, runId));
-    handlers = { get_quote: ({ ticker }) => getQuote(ticker) };
+    // Both tools answer for any ticker and know nothing about the
+    // investor, so the pass stays blind.
+    handlers = {
+      get_quote: ({ ticker }) => getQuote(ticker),
+      get_technicals: ({ ticker }) => technicals.readingFor(ticker),
+    };
   } else {
     const research = run.briefings?.[betId]?.research?.text;
     if (!research) throw Object.assign(new Error('The research pass has not been run for this bet'), { statusCode: 409 });
     request = buildThesisRequest(bet, research, runPortfolio(run));
-    handlers = { get_bet_position: () => getBetPosition(userId, betId, runPortfolio(run).id) };
+    handlers = { get_bet_position: () => positionWithPlan(userId, bet, runPortfolio(run).id) };
   }
 
   const result = stamp(await runAgent({ ...request, handlers, onEvent }));
@@ -738,6 +776,7 @@ async function chat(userId, runId, query, onEvent = () => {}) {
     ...buildChatRequest(run, query),
     handlers: {
       get_quote: ({ ticker }) => getQuote(ticker),
+      get_technicals: ({ ticker }) => technicals.readingFor(ticker),
       get_bet_position: ({ bet_id: betId }) => (betIds.has(betId) ? getBetPosition(userId, betId, runPortfolio(run).id) : { error: 'Unknown bet id' }),
       get_portfolio_exposure: () => getPortfolioExposure(userId, runPortfolio(run).id),
       get_ips: () => ipsFor(userId, runPortfolio(run)),
@@ -762,6 +801,6 @@ module.exports = {
   briefBet, portfolioView, chat, briefingsForBet,
   // exported for tests
   blindView, buildResearchRequest, buildThesisRequest, buildPortfolioRequest, buildChatRequest,
-  getQuote, getBetPosition, getPortfolioExposure, getIps, runPortfolio, trimToBriefing, runAgent, setClientForTests,
+  getQuote, getBetPosition, positionWithPlan, getPortfolioExposure, getIps, runPortfolio, trimToBriefing, runAgent, setClientForTests,
   RESEARCH_HEADINGS, THESIS_HEADING, MODEL,
 };

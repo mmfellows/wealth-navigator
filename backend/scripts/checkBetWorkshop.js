@@ -93,7 +93,7 @@ check('the two modes use different instructions and the same guard rails', () =>
 
 check('the model gets a propose tool but nothing that writes', () => {
   const names = workshop.buildRequest(BET, [], 'build', 'x').tools.map(t => t.name);
-  assert.deepEqual(names, ['web_search', 'web_fetch', 'get_quote', 'get_bet_position', 'get_latest_briefing', 'propose_prospectus_update']);
+  assert.deepEqual(names, ['web_search', 'web_fetch', 'get_quote', 'get_technicals', 'get_bet_position', 'get_latest_briefing', 'propose_prospectus_update']);
 });
 
 for (const [status, name, detail] of results) console.log(`${status === 'ok' ? '  ok  ' : '  FAIL'} ${name}${detail ? `\n         ${detail}` : ''}`);

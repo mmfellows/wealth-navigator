@@ -70,7 +70,7 @@ const SECRET_BET = {
     assert.ok(wire.includes('NVDA') && wire.includes('AVGO'));
     assert.ok(wire.includes('multi-year'));
     const toolNames = request.tools.map(t => t.name);
-    assert.deepEqual(toolNames, ['web_search', 'web_fetch', 'get_quote'], 'research pass must not have a position tool');
+    assert.deepEqual(toolNames, ['web_search', 'web_fetch', 'get_quote', 'get_technicals'], 'research pass must not have a position tool');
   });
 
   await check('blind view exposes nothing but tickers and horizon', () => {

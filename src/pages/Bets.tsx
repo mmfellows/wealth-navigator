@@ -50,6 +50,10 @@ const prospectusLabel = (bet: Bet) => {
   return written === sections.length ? 'Open prospectus' : `Prospectus: ${written} of ${sections.length} sections written`;
 };
 
+// The thesis as one run of plain text for the card: list dashes and line
+// breaks from the prospectus would otherwise show as stray punctuation.
+const previewText = (text: string) => text.replace(/^\s*[-*]\s+/gm, '').replace(/\s*\n+\s*/g, ' ').trim();
+
 const emptyForm = {
   name: '',
   theme: '',
@@ -239,7 +243,7 @@ const Bets: React.FC = () => {
         {group.theme && <h2 className="mb-2 text-sm font-semibold text-ever-dim">{group.theme}</h2>}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {group.bets.map(bet => (
-            <Card key={bet.id}>
+            <Card key={bet.id} className="flex h-[13.5rem] flex-col">
               <div className="flex items-start justify-between mb-3">
                 <div className="flex-1">
                   <div className="flex items-center gap-2 mb-1">
@@ -256,10 +260,11 @@ const Bets: React.FC = () => {
                     )}
                   </div>
                   {bet.tickers.length > 0 && (
-                    <div className="flex flex-wrap gap-1 mt-2">
-                      {bet.tickers.map(t => (
+                    <div className="flex flex-nowrap gap-1 mt-2 overflow-hidden">
+                      {bet.tickers.slice(0, 6).map(t => (
                         <span key={t} className="text-xs font-mono bg-ever-track text-ever-dim px-2 py-0.5 rounded">{t}</span>
                       ))}
+                      {bet.tickers.length > 6 && <span className="text-xs text-ever-dim px-1 py-0.5">+{bet.tickers.length - 6} more</span>}
                     </div>
                   )}
                 </div>
@@ -280,19 +285,23 @@ const Bets: React.FC = () => {
                 </div>
               </div>
 
-              {bet.thesis && <p className="text-sm text-ever-dim mb-3">{bet.thesis}</p>}
-              {bet.invalidation && (
-                <p className="text-sm text-ever-dim mb-3"><span className="text-ever-faint">Wrong if: </span>{bet.invalidation}</p>
-              )}
+              {/* A three-line preview; the full text is on the bet's own page. */}
+              <p className="line-clamp-3 text-sm text-ever-dim">
+                {bet.thesis ? previewText(bet.thesis) : <span className="text-ever-faint">No thesis written yet.</span>}
+              </p>
 
-              <div className="text-xs text-ever-dim space-y-0.5">
-                {bet.buy_date && <div>Bought: {bet.buy_date}</div>}
-                {bet.target_sell_date && <div>Target sell: {bet.target_sell_date}</div>}
-                {bet.actual_sell_date && <div>Closed: {bet.actual_sell_date}</div>}
+              <div className="mt-auto pt-3 text-xs text-ever-dim space-y-0.5">
+                <div>
+                  {[
+                    bet.buy_date && `Bought ${bet.buy_date}`,
+                    bet.target_sell_date && `Target sell ${bet.target_sell_date}`,
+                    bet.actual_sell_date && `Closed ${bet.actual_sell_date}`,
+                  ].filter(Boolean).join(' · ') || '\u00a0'}
+                </div>
               </div>
 
               {!bet.is_synthetic && (
-                <Link to={`/bets/${bet.id}`} className="mt-3 inline-flex items-center gap-1 text-sm text-ever-teal hover:underline">
+                <Link to={`/bets/${bet.id}`} className="mt-1.5 inline-flex items-center gap-1 text-sm text-ever-teal hover:underline">
                   {prospectusLabel(bet)} <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
               )}

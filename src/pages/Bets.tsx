@@ -243,7 +243,7 @@ const Bets: React.FC = () => {
         {group.theme && <h2 className="mb-2 text-sm font-semibold text-ever-dim">{group.theme}</h2>}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {group.bets.map(bet => (
-            <Card key={bet.id} className="flex h-[13.5rem] flex-col">
+            <Card key={bet.id} className="flex h-[14.5rem] flex-col">
               <div className="flex items-start justify-between mb-3">
                 <div className="flex-1">
                   <div className="flex items-center gap-2 mb-1">
@@ -286,7 +286,7 @@ const Bets: React.FC = () => {
               </div>
 
               {/* A three-line preview; the full text is on the bet's own page. */}
-              <p className="line-clamp-3 text-sm text-ever-dim">
+              <p className="line-clamp-3 shrink-0 text-sm text-ever-dim">
                 {bet.thesis ? previewText(bet.thesis) : <span className="text-ever-faint">No thesis written yet.</span>}
               </p>
 

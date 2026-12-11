@@ -199,6 +199,7 @@ export const TickerChart: React.FC<{ tech?: Technicals; entry?: number | null; l
         <LegendKey color={PRICE} label="Close" />
         {hasFast && <LegendKey color={MA_FAST} dash="6 3" label={fastName} />}
         {hasSlow && <LegendKey color={MA_SLOW} dash="2 3" label={slowName} />}
+        {(support || resistance) && <LegendKey color={DIM} dash="1 4" label="Support and resistance" />}
       </div>
       <div className="h-44" role="img" aria-label={`${tech.ticker} ${frame} closing price, last ${usd(tech.price)}`}>
         <ResponsiveContainer width="100%" height="100%">
@@ -211,10 +212,10 @@ export const TickerChart: React.FC<{ tech?: Technicals; entry?: number | null; l
               <ReferenceLine y={entry} stroke={INK} strokeDasharray="4 4" strokeOpacity={0.7} label={{ value: `Your entry ${usd(entry)}`, position: 'insideTopLeft', fill: INK, fontSize: 11 }} />
             ) : null}
             {resistance ? (
-              <ReferenceLine y={resistance.level} stroke={DIM} strokeDasharray="1 4" label={{ value: `Resistance ${usd(resistance.level)}`, position: 'insideTopRight', fill: DIM, fontSize: 11 }} />
+              <ReferenceLine y={resistance.level} stroke={DIM} strokeDasharray="1 4" />
             ) : null}
             {support ? (
-              <ReferenceLine y={support.level} stroke={DIM} strokeDasharray="1 4" label={{ value: `Support ${usd(support.level)}`, position: 'insideBottomRight', fill: DIM, fontSize: 11 }} />
+              <ReferenceLine y={support.level} stroke={DIM} strokeDasharray="1 4" />
             ) : null}
             {hasSlow && <Line type="linear" dataKey="ma_slow" name={slowName} stroke={MA_SLOW} strokeWidth={1.5} strokeDasharray="2 3" dot={false} activeDot={false} connectNulls={false} isAnimationActive={false} />}
             {hasFast && <Line type="linear" dataKey="ma_fast" name={fastName} stroke={MA_FAST} strokeWidth={1.5} strokeDasharray="6 3" dot={false} activeDot={false} connectNulls={false} isAnimationActive={false} />}

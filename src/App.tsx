@@ -1,11 +1,11 @@
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider } from './contexts/AuthContext';
 import RequireAuth from './components/RequireAuth';
 import Layout from './components/Layout';
 import Dashboard from './pages/Dashboard';
 import Research from './pages/Research';
-import Ideas from './pages/Ideas';
+import BuyList from './pages/BuyList';
 import Portfolio from './pages/Portfolio';
 import Holdings from './pages/Holdings';
 import TradeJournal from './pages/TradeJournal';
@@ -31,7 +31,6 @@ import OAuthCallback from './pages/OAuthCallback';
 import AccountSnapshot from './pages/AccountSnapshot';
 import Bets from './pages/Bets';
 import BetDetail from './pages/BetDetail';
-import Portfolios from './pages/Portfolios';
 import Options from './pages/Options';
 import Analyst from './pages/Analyst';
 import Login from './pages/Login';
@@ -70,9 +69,9 @@ function App() {
                       <Route path="/" element={<Dashboard />} />
                       <Route path="/test" element={<TestPage />} />
                       <Route path="/research" element={<Research />} />
-                      <Route path="/ideas" element={<Ideas />} />
+                      <Route path="/ideas" element={<BuyList />} />
                       <Route path="/portfolio" element={<Portfolio />} />
-                      <Route path="/portfolios" element={<Portfolios />} />
+                      <Route path="/portfolios" element={<Navigate to="/portfolio" replace />} />
                       <Route path="/holdings" element={<Holdings />} />
                       <Route path="/bets" element={<Bets />} />
                       <Route path="/bets/:id" element={<BetDetail />} />

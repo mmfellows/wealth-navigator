@@ -4,6 +4,7 @@
 const express = require('express');
 const portfolios = require('../services/portfolios');
 const analyst = require('../services/analystService');
+const buyPlan = require('../services/buyPlan');
 const { optionalAuth } = require('../middleware/auth');
 
 const router = express.Router();
@@ -46,12 +47,21 @@ router.get('/:id/positions', optionalAuth, handle('positions', async (req, res) 
   res.json(await portfolios.listPositions(req.user.id, req.params.id));
 }));
 
-router.post('/:id/positions', optionalAuth, handle('add position', async (req, res) => {
-  res.status(201).json(await portfolios.addPosition(req.user.id, req.params.id, req.body || {}, lookup));
+// Record a purchase: { ticker, shares, price, date?, account? }. The ticker
+// must be in an open bet's basket. Draws down the portfolio's uninvested
+// cash and moves a planned bet to active.
+router.post('/:id/buys', optionalAuth, handle('record buy', async (req, res) => {
+  const userId = req.user.id;
+  const result = await portfolios.recordBuy(userId, req.params.id, req.body || {}, {
+    lookup,
+    betFor: (ticker) => buyPlan.betForTicker(userId, ticker),
+  });
+  await buyPlan.syncStatuses(userId);
+  res.status(201).json(result);
 }));
 
 router.put('/:id/positions/:positionId', optionalAuth, handle('update position', async (req, res) => {
-  res.json(await portfolios.updatePosition(req.user.id, req.params.id, req.params.positionId, req.body || {}, lookup));
+  res.json(await portfolios.updatePosition(req.user.id, req.params.id, req.params.positionId, req.body || {}));
 }));
 
 router.delete('/:id/positions/:positionId', optionalAuth, handle('delete position', async (req, res) => {

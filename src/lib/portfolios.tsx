@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { authedFetch } from '../services/authRedirect';
 
 // Portfolios: the user's own ("Mine") and any they manage for someone else.
@@ -9,13 +8,19 @@ export interface PortfolioInfo {
   id: string;
   name: string;
   is_default: boolean;
+  /** Managed portfolios: the amount handed over to invest. */
+  funded: number | null;
+  /** Managed portfolios: what the positions cost. */
+  invested_cost: number | null;
+  /** Managed portfolios: funded less invested cost. */
   cash: number | null;
+  over_by: number;
 }
 
 export const MINE = 'mine';
 const STORAGE_KEY = 'wn_portfolio';
 const CHANGED = 'wn-portfolio-changed';
-const FALLBACK: PortfolioInfo[] = [{ id: MINE, name: 'Mine', is_default: true, cash: null }];
+const FALLBACK: PortfolioInfo[] = [{ id: MINE, name: 'Mine', is_default: true, funded: null, invested_cost: null, cash: null, over_by: 0 }];
 
 const stored = () => { try { return localStorage.getItem(STORAGE_KEY) || MINE; } catch { return MINE; } };
 
@@ -61,13 +66,14 @@ export function usePortfolios() {
 /** Query string for an API that takes ?portfolio=. Empty for the user's own. */
 export const portfolioQuery = (p: PortfolioInfo, first = true) => (p.is_default ? '' : `${first ? '?' : '&'}portfolio=${encodeURIComponent(p.id)}`);
 
-/** Tabs to switch portfolio, with a link to manage them. */
+/** Tabs to switch portfolio. With onAdd, also offers to add one. */
 export const PortfolioSwitcher: React.FC<{
   portfolios: PortfolioInfo[];
   selected: PortfolioInfo;
   onSelect: (id: string) => void;
   disabled?: boolean;
-}> = ({ portfolios, selected, onSelect, disabled }) => (
+  onAdd?: () => void;
+}> = ({ portfolios, selected, onSelect, disabled, onAdd }) => (
   <div className="flex flex-wrap items-center gap-2">
     {portfolios.length > 1 && (
       <div className="flex gap-1 rounded-[11px] border border-ever-line p-1" role="tablist" aria-label="Portfolio">
@@ -85,8 +91,10 @@ export const PortfolioSwitcher: React.FC<{
         ))}
       </div>
     )}
-    <Link to="/portfolios" className="text-[12.5px] text-ever-teal hover:underline">
-      {portfolios.length > 1 ? 'Manage portfolios' : 'Add a portfolio you manage for someone else'}
-    </Link>
+    {onAdd && (
+      <button onClick={onAdd} disabled={disabled} className="text-[12.5px] text-ever-teal hover:underline">
+        {portfolios.length > 1 ? '+ New portfolio' : '+ Add a portfolio you manage for someone else'}
+      </button>
+    )}
   </div>
 );

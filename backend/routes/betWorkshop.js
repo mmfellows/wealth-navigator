@@ -10,7 +10,7 @@ const express = require('express');
 const Anthropic = require('@anthropic-ai/sdk');
 const analyst = require('../services/analystService');
 const workshop = require('../services/betWorkshopService');
-const portfolios = require('../services/portfolios');
+const buyPlan = require('../services/buyPlan');
 const { optionalAuth } = require('../middleware/auth');
 
 const router = express.Router();
@@ -20,23 +20,45 @@ router.get('/:id/prospectus', optionalAuth, async (req, res) => {
     const userId = req.user.id;
     const bet = await workshop.loadBet(userId, req.params.id);
     if (!bet) return res.status(404).json({ error: 'Bet not found' });
-    const all = await portfolios.list(userId);
     const [positions, briefings, messages] = await Promise.all([
-      // One entry per portfolio, the user's own first.
-      Promise.all(all.map(async p => ({
-        portfolio: p,
-        position: await analyst.getBetPosition(userId, bet.id, p.id).catch((err) => {
+      // One entry per portfolio, the user's own first: the position and the
+      // buy plan's progress against it.
+      bet.is_synthetic ? [] : buyPlan.planForBet(userId, bet).then(plans => Promise.all(plans.map(async plan => ({
+        ...plan,
+        position: await analyst.getBetPosition(userId, bet.id, plan.portfolio.id).catch((err) => {
           console.error('Prospectus position failed:', err);
           return null;
         }),
-      }))),
+      })))),
       analyst.briefingsForBet(userId, bet.id, 12),
       workshop.loadMessages(userId, bet.id),
     ]);
-    res.json({ bet, position: positions[0].position, positions, briefings, messages, workshop_available: analyst.isConfigured() });
+    res.json({ bet, position: positions[0]?.position || null, positions, briefings, messages, workshop_available: analyst.isConfigured() });
   } catch (error) {
     console.error('Error loading prospectus:', error);
     res.status(500).json({ error: 'Failed to load this bet' });
+  }
+});
+
+// Everything still to buy across bets and portfolios.
+router.get('/buy-list', optionalAuth, async (req, res) => {
+  try {
+    res.json(await buyPlan.buyList(req.user.id));
+  } catch (error) {
+    console.error('Error building buy list:', error);
+    res.status(500).json({ error: 'Failed to build the buy list' });
+  }
+});
+
+// Body: { targets: { TICKER: { target, entry } } } for one portfolio.
+router.put('/:id/plan/:portfolioId', optionalAuth, async (req, res) => {
+  try {
+    const bet = await buyPlan.savePlan(req.user.id, req.params.id, req.params.portfolioId, req.body?.targets);
+    res.json({ bet, positions: await buyPlan.planForBet(req.user.id, bet) });
+  } catch (error) {
+    if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
+    console.error('Error saving buy plan:', error);
+    res.status(500).json({ error: 'Failed to save the plan' });
   }
 });
 

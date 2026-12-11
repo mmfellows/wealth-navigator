@@ -109,6 +109,15 @@ router.post('/', optionalAuth, async (req, res) => {
     const userId = req.user.id;
     const { ticker, type, shares, price, date, platform, rationale = '', strategy = 'Long' } = req.body;
 
+    // A buy has to belong to a bet: the ticker must be in an open bet's
+    // basket. Sells are always allowed, so old positions can be closed.
+    if (String(type).toLowerCase() === 'buy' && ticker) {
+      const bet = await require('../services/buyPlan').betForTicker(userId, ticker);
+      if (!bet) {
+        return res.status(409).json({ error: `${String(ticker).toUpperCase()} is not in any open bet. Add it to a bet's basket first.` });
+      }
+    }
+
     if (!ticker || !type || !shares || !price || !date || !platform) {
       return res.status(400).json({ error: 'All fields except rationale are required' });
     }

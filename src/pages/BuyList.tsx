@@ -1,0 +1,220 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { authedFetch } from '../services/authRedirect';
+import { Card, Label, fmtUSD, toast } from '../components/ui';
+import { cn } from '../lib/cn';
+import { Loader2, RefreshCw } from 'lucide-react';
+
+// The buy list: everything still to buy, built from the bets. A ticker is
+// here because a bet's basket holds it and its target is not yet filled;
+// nothing is added to this page directly. Rows nearest (or under) their
+// entry price come first.
+
+interface Row {
+  ticker: string;
+  bet_id: string;
+  bet_name: string;
+  bet_theme: string;
+  portfolio_id: string;
+  portfolio_name: string;
+  target: number;
+  entry: number | null;
+  bought: number;
+  remaining: number;
+  price: number | null;
+  shares_to_buy: number | null;
+  pct_from_entry: number | null;
+  at_or_below_entry: boolean;
+}
+
+interface BuyListData {
+  rows: Row[];
+  unplanned: { ticker: string; bet_id: string; bet_name: string; price: number | null }[];
+  totals: { remaining: number; in_buy_zone: number };
+  portfolios: { id: string; name: string; is_default: boolean; cash: number | null }[];
+}
+
+interface LegacyIdea { id: string; ticker: string; name?: string; notes?: string; current_price?: number | null }
+
+const price = (n: number | null | undefined) => (n == null ? '—' : `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+
+const BuyList: React.FC = () => {
+  const [data, setData] = useState<BuyListData | null>(null);
+  const [legacy, setLegacy] = useState<LegacyIdea[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [portfolioId, setPortfolioId] = useState<string>('all');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [listRes, ideasRes] = await Promise.all([authedFetch('/api/bets/buy-list'), authedFetch('/api/ideas')]);
+      if (!listRes.ok) throw new Error('Could not load the buy list.');
+      setData(await listRes.json());
+      setLegacy(ideasRes.ok ? await ideasRes.json() : []);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  const removeLegacy = async (idea: LegacyIdea) => {
+    if (!confirm(`Remove ${idea.ticker} from the old watchlist?`)) return;
+    const res = await authedFetch(`/api/ideas/${idea.id}`, { method: 'DELETE' });
+    if (!res.ok) { toast.error('Could not remove it.'); return; }
+    setLegacy(prev => prev.filter(i => i.id !== idea.id));
+  };
+
+  const rows = useMemo(
+    () => (data?.rows || []).filter(r => portfolioId === 'all' || r.portfolio_id === portfolioId),
+    [data, portfolioId],
+  );
+  const remaining = rows.reduce((s, r) => s + r.remaining, 0);
+  const inZone = rows.filter(r => r.at_or_below_entry).length;
+  const several = (data?.portfolios.length || 0) > 1;
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight text-ever-ink md:text-[26px]">Buy list</h1>
+          <p className="mt-1 max-w-2xl text-sm text-ever-dim">
+            What is left to buy to get your bets in play. Every ticker here comes from a bet's basket and its target; to add one,
+            put it in a <Link to="/bets" className="text-ever-teal hover:underline">bet</Link> and set a target there.
+          </p>
+        </div>
+        <button onClick={load} disabled={loading} className="inline-flex items-center gap-1.5 rounded-[11px] border border-ever-line px-3 py-1.5 text-[13px] text-ever-ink hover:bg-white/5">
+          <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} /> Refresh prices
+        </button>
+      </div>
+
+      {error && <Card className="p-4 text-sm text-ever-orange">{error}</Card>}
+
+      {several && data && (
+        <div className="flex w-fit gap-1 rounded-[11px] border border-ever-line p-1" role="tablist" aria-label="Portfolio">
+          {[{ id: 'all', name: 'All portfolios' }, ...data.portfolios].map(p => (
+            <button
+              key={p.id}
+              role="tab"
+              aria-selected={p.id === portfolioId}
+              onClick={() => setPortfolioId(p.id)}
+              className={cn('rounded-[8px] px-3 py-1 text-[13px] font-medium transition', p.id === portfolioId ? 'bg-ever-lime text-ever-lime-ink' : 'text-ever-dim hover:text-ever-ink')}
+            >
+              {p.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {loading && !data ? (
+        <div className="flex items-center gap-2 text-sm text-ever-dim"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>
+      ) : data && (
+        <>
+          <Card>
+            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-[16px] font-semibold tracking-tight text-ever-ink">Still to buy</h2>
+              {rows.length > 0 && (
+                <span className="font-mono text-[11px] text-ever-dim">
+                  {fmtUSD(remaining)} to deploy · {inZone} at or below entry
+                </span>
+              )}
+            </div>
+            {rows.length === 0 ? (
+              <p className="text-sm text-ever-dim">
+                Nothing waiting. Open a bet and set targets in its basket; anything not yet bought shows up here.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-ever-line text-left text-[12px] text-ever-dim">
+                      <th className="py-1.5 pr-3 font-medium">Ticker</th>
+                      <th className="py-1.5 pr-3 font-medium">Bet</th>
+                      {several && <th className="py-1.5 pr-3 font-medium">Portfolio</th>}
+                      <th className="py-1.5 pr-3 text-right font-medium">Price</th>
+                      <th className="py-1.5 pr-3 text-right font-medium">Your entry</th>
+                      <th className="py-1.5 pr-3 font-medium">Against entry</th>
+                      <th className="py-1.5 pr-3 text-right font-medium">Left to buy</th>
+                      <th className="py-1.5 text-right font-medium">Of target</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map(r => (
+                      <tr key={`${r.bet_id}:${r.portfolio_id}:${r.ticker}`} className="border-b border-ever-line/60">
+                        <td className="py-2.5 pr-3 font-mono text-ever-ink">{r.ticker}</td>
+                        <td className="py-2.5 pr-3">
+                          <Link to={`/bets/${r.bet_id}`} className="text-ever-teal hover:underline">{r.bet_name}</Link>
+                          {r.bet_theme && <div className="text-[11.5px] text-ever-faint">{r.bet_theme}</div>}
+                        </td>
+                        {several && <td className="py-2.5 pr-3 text-ever-dim">{r.portfolio_name}</td>}
+                        <td className="py-2.5 pr-3 text-right tabular-nums text-ever-ink">{price(r.price)}</td>
+                        <td className="py-2.5 pr-3 text-right tabular-nums text-ever-dim">{price(r.entry)}</td>
+                        <td className={cn('py-2.5 pr-3', r.at_or_below_entry ? 'text-ever-pos' : 'text-ever-dim')}>
+                          {r.entry == null ? 'No entry price set'
+                            : r.pct_from_entry == null ? 'No price'
+                            : r.at_or_below_entry ? (r.pct_from_entry === 0 ? 'At your entry' : `${Math.abs(r.pct_from_entry)}% below: in range`)
+                            : `${r.pct_from_entry}% above`}
+                        </td>
+                        <td className="py-2.5 pr-3 text-right tabular-nums text-ever-ink">
+                          {fmtUSD(r.remaining)}
+                          {r.shares_to_buy ? <div className="text-[11.5px] text-ever-faint">about {Math.floor(r.shares_to_buy).toLocaleString()} sh</div> : null}
+                        </td>
+                        <td className="py-2.5 text-right tabular-nums text-ever-dim">{fmtUSD(r.target)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+
+          {data.unplanned.length > 0 && (
+            <Card>
+              <div className="mb-2 flex items-baseline justify-between gap-2">
+                <h2 className="text-[16px] font-semibold tracking-tight text-ever-ink">In a basket, no target yet</h2>
+                <Label>Set a target on the bet</Label>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {data.unplanned.map(u => (
+                  <Link key={`${u.bet_id}:${u.ticker}`} to={`/bets/${u.bet_id}`} className="rounded-[10px] border border-ever-line px-3 py-1.5 text-[13px] hover:bg-white/5">
+                    <span className="font-mono text-ever-ink">{u.ticker}</span>
+                    <span className="text-ever-dim"> · {u.bet_name} · {price(u.price)}</span>
+                  </Link>
+                ))}
+              </div>
+            </Card>
+          )}
+
+          {legacy.length > 0 && (
+            <Card>
+              <h2 className="text-[16px] font-semibold tracking-tight text-ever-ink">From the old watchlist</h2>
+              <p className="mt-1 text-sm text-ever-dim">
+                These were saved before tickers had to belong to a bet. Start a bet for the ones you still mean, and remove the rest.
+              </p>
+              <div className="mt-3 divide-y divide-ever-line">
+                {legacy.map(idea => (
+                  <div key={idea.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
+                    <div className="min-w-0">
+                      <span className="font-mono text-ever-ink">{idea.ticker}</span>
+                      <span className="text-sm text-ever-dim"> {idea.name ? `· ${idea.name}` : ''} {idea.current_price ? `· ${price(idea.current_price)}` : ''}</span>
+                      {idea.notes && <div className="mt-0.5 truncate text-[12.5px] text-ever-faint">{idea.notes}</div>}
+                    </div>
+                    <div className="flex items-center gap-3 text-[13px]">
+                      <Link to={`/bets?new=${encodeURIComponent(idea.ticker)}`} className="text-ever-teal hover:underline">Start a bet</Link>
+                      <button onClick={() => removeLegacy(idea)} className="text-ever-dim hover:text-ever-neg">Remove</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+        </>
+      )}
+    </div>
+  );
+};
+
+export default BuyList;

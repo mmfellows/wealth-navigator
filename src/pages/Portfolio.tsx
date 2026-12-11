@@ -1,5 +1,7 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { usePortfolios, PortfolioSwitcher, portfolioQuery } from '../lib/portfolios';
+import { ManagedPortfolioPanel } from '../components/ManagedPortfolioPanel';
+import { authedFetch } from '../services/authRedirect';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
 import { TrendingUp, TrendingDown, ChevronDown, ChevronRight, Plus, RefreshCw, Target } from 'lucide-react';
@@ -79,7 +81,21 @@ const Portfolio: React.FC = () => {
   const [syncing, setSyncing] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
-  const { portfolios, selected, select, ready } = usePortfolios();
+  const { portfolios, selected, select, ready, reload: reloadPortfolios } = usePortfolios();
+  const [adding, setAdding] = useState(false);
+  const [newName, setNewName] = useState('');
+
+  const addPortfolio = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newName.trim()) return;
+    const res = await authedFetch('/api/portfolios', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: newName.trim() }) });
+    const body = await res.json().catch(() => null);
+    if (!res.ok) { toast.error(body?.error || 'Could not add that portfolio.'); return; }
+    setNewName('');
+    setAdding(false);
+    await reloadPortfolios();
+    select(body.id);
+  };
 
   const load = async () => {
     setLoading(true);
@@ -139,7 +155,15 @@ const Portfolio: React.FC = () => {
         <div>
           <h1 className="text-3xl font-bold text-ever-ink">Portfolio</h1>
           <p className="text-ever-dim mt-1">Holdings grouped by bet — your investment thesis layered on real positions.</p>
-          <div className="mt-3"><PortfolioSwitcher portfolios={portfolios} selected={selected} onSelect={select} disabled={loading} /></div>
+          <div className="mt-3"><PortfolioSwitcher portfolios={portfolios} selected={selected} onSelect={select} disabled={loading} onAdd={() => setAdding(true)} /></div>
+          {adding && (
+            <form onSubmit={addPortfolio} className="mt-3 flex flex-wrap items-center gap-2">
+              <input autoFocus value={newName} maxLength={60} onChange={e => setNewName(e.target.value)} placeholder="Name, e.g. Parents" aria-label="New portfolio name" className="w-56 rounded-lg border border-ever-line bg-ever-bg px-3 py-1.5 text-sm text-ever-ink placeholder-ever-faint focus:border-ever-lime focus:outline-none" />
+              <Button type="submit" disabled={!newName.trim()} className="px-3 py-1.5 text-[13px]">Add portfolio</Button>
+              <Button type="button" variant="ghost" onClick={() => setAdding(false)} className="px-3 py-1.5 text-[13px]">Cancel</Button>
+              <span className="text-[12.5px] text-ever-dim">Money you invest for someone else, kept apart from your own.</span>
+            </form>
+          )}
         </div>
         <div className="flex gap-2">
           {selected.is_default && (
@@ -180,11 +204,12 @@ const Portfolio: React.FC = () => {
       )}
 
       {!selected.is_default && (
-        <p className="text-sm text-ever-dim">
-          {selected.name} is managed for someone else and is not part of your net worth. Positions are entered by hand on the{' '}
-          <Link to="/portfolios" className="text-ever-teal hover:underline">Portfolios page</Link>
-          {selected.cash ? `; ${fmtMoney(selected.cash)} of its cash is uninvested.` : '.'}
-        </p>
+        <ManagedPortfolioPanel
+          key={selected.id}
+          portfolio={selected}
+          onChanged={async () => { await Promise.all([reloadPortfolios(), load()]); }}
+          onDeleted={async () => { select('mine'); await reloadPortfolios(); }}
+        />
       )}
 
       {loading ? (
@@ -308,8 +333,11 @@ const Portfolio: React.FC = () => {
                     {bucket.bet.type === 'Unallocated' && bucket.holdings.length > 0 && (
                       <div className="px-5 py-3 bg-white/5 border-t border-ever-line text-sm text-ever-neg flex items-center justify-between">
                         <span>These holdings aren't part of any bet yet.</span>
-                        <Link to="/bets" className="font-medium hover:underline inline-flex items-center">
-                          <Plus className="h-3 w-3 mr-1" /> Create a bet
+                        <Link
+                          to={`/bets?new=${encodeURIComponent(Array.from(new Set(bucket.holdings.map(h => h.ticker).filter(t => t && !t.startsWith('CUR:')))).join(','))}`}
+                          className="font-medium hover:underline inline-flex items-center"
+                        >
+                          <Plus className="h-3 w-3 mr-1" /> Put them in a bet
                         </Link>
                       </div>
                     )}

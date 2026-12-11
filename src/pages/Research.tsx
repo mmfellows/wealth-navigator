@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Search, Plus, TrendingUp, Loader2, Sparkles, AlertCircle } from 'lucide-react';
 import axios from 'axios';
-import { Card, Button, toast } from '../components/ui';
+import { Card, Button } from '../components/ui';
 
 interface ChatTurn {
   role: 'user' | 'assistant';
@@ -101,21 +102,6 @@ const Research: React.FC = () => {
     );
     if (answer != null) setStockAnalysis(answer);
     setIsAnalyzing(false);
-  };
-
-  const handleAddToIdeas = async (ticker: string, category: string) => {
-    try {
-      await axios.post('/api/ideas', {
-        ticker: ticker.toUpperCase(),
-        name: ticker.toUpperCase(),
-        category: category.toLowerCase().replace(' ', '-'),
-        notes: `Added from research analysis. Category: ${category}`,
-      });
-      toast.success(`${ticker} has been added to your ${category} ideas!`);
-    } catch (error) {
-      console.error('Failed to add to ideas:', error);
-      toast.error('Failed to add to ideas. Please try again.');
-    }
   };
 
   return (
@@ -226,16 +212,13 @@ const Research: React.FC = () => {
               <div className="flex justify-between items-center mb-4">
                 <h3 className="text-lg font-medium text-ever-ink">{selectedTicker} Analysis</h3>
                 <div className="flex space-x-2">
-                  {['Low Risk', 'Growth', 'Speculative'].map((category) => (
-                    <button
-                      key={category}
-                      onClick={() => handleAddToIdeas(selectedTicker, category)}
-                      className="px-3 py-1 border border-ever-line text-ever-lime rounded-lg hover:bg-white/5 text-sm flex items-center"
-                    >
-                      <Plus className="h-3 w-3 mr-1" />
-                      Add to {category}
-                    </button>
-                  ))}
+                  <Link
+                    to={`/bets?new=${encodeURIComponent(selectedTicker.trim().toUpperCase())}`}
+                    className="px-3 py-1 border border-ever-line text-ever-lime rounded-lg hover:bg-white/5 text-sm flex items-center"
+                  >
+                    <Plus className="h-3 w-3 mr-1" />
+                    Start a bet with {selectedTicker.trim().toUpperCase()}
+                  </Link>
                 </div>
               </div>
               <div className="prose prose-sm max-w-none">

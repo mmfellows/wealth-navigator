@@ -6,7 +6,12 @@
 //   managed   money the user invests for someone else (e.g. "Parents").
 //             A document in `portfolios`, with positions entered by hand as
 //             `investments` documents that carry its id in `portfolio_id`,
-//             and an uninvested cash figure on the portfolio itself.
+//             and `funded`: the amount handed over to invest. Uninvested
+//             cash is worked out, funded minus what the positions cost, so
+//             recording a buy draws it down.
+//
+// Positions are added by recording a buy of a ticker that is in a bet's
+// basket; there is no way to add a ticker that no bet explains.
 //
 // A managed portfolio is never part of the user's own net worth, cash,
 // allocation or options coverage: every reader of `investments` goes through
@@ -16,7 +21,7 @@ const { randomUUID } = require('crypto');
 const { db, docToObj } = require('./database');
 
 const MINE = 'mine';
-const MINE_PORTFOLIO = { id: MINE, name: 'Mine', is_default: true, cash: null };
+const MINE_PORTFOLIO = { id: MINE, name: 'Mine', is_default: true, funded: null, invested_cost: null, cash: null, over_by: 0 };
 const TICKER_RE = /^[A-Z0-9.\-^=]{1,12}$/;
 
 const col = () => db.collection('portfolios');
@@ -26,11 +31,41 @@ const belongsTo = (investment, portfolioId = MINE) => (investment.portfolio_id |
 
 const fail = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 
+const cents = (n) => Math.round(n * 100) / 100;
+
+// What a managed portfolio's positions cost, by portfolio id.
+async function costByPortfolio(userId) {
+  const snap = await db.collection('investments').where('user_id', '==', userId).get();
+  const cost = new Map();
+  for (const doc of snap.docs) {
+    const inv = doc.data();
+    if (!inv.portfolio_id) continue;
+    cost.set(inv.portfolio_id, (cost.get(inv.portfolio_id) || 0) + (inv.shares || 0) * (inv.purchase_price || 0));
+  }
+  return cost;
+}
+
+// `funded` is the amount handed over to invest (older documents called it
+// cash). Uninvested cash is what is left after the positions' cost.
+function view(p, investedCost) {
+  const funded = p.funded ?? p.cash ?? 0;
+  return {
+    id: p.id,
+    name: p.name,
+    is_default: false,
+    funded: cents(funded),
+    invested_cost: cents(investedCost),
+    cash: cents(Math.max(0, funded - investedCost)),
+    // More bought than was funded: the funded amount needs raising.
+    over_by: cents(Math.max(0, investedCost - funded)),
+  };
+}
+
 async function list(userId) {
-  const snap = await col().where('user_id', '==', userId).get();
+  const [snap, cost] = await Promise.all([col().where('user_id', '==', userId).get(), costByPortfolio(userId)]);
   const managed = snap.docs.map(docToObj)
     .sort((a, b) => (a.created_at || '').localeCompare(b.created_at || ''))
-    .map(p => ({ id: p.id, name: p.name, is_default: false, cash: p.cash || 0 }));
+    .map(p => view(p, cost.get(p.id) || 0));
   return [MINE_PORTFOLIO, ...managed];
 }
 
@@ -39,8 +74,8 @@ async function get(userId, id) {
   if (!id || id === MINE) return MINE_PORTFOLIO;
   const doc = await col().doc(String(id)).get();
   if (!doc.exists || doc.data().user_id !== userId) return null;
-  const p = docToObj(doc);
-  return { id: p.id, name: p.name, is_default: false, cash: p.cash || 0 };
+  const cost = await costByPortfolio(userId);
+  return view(docToObj(doc), cost.get(doc.id) || 0);
 }
 
 async function requireManaged(userId, id) {
@@ -57,10 +92,10 @@ function cleanName(raw) {
   return name;
 }
 
-function cleanCash(raw) {
-  const cash = Number(raw);
-  if (!Number.isFinite(cash) || cash < 0) throw fail(400, 'Cash must be zero or more');
-  return Math.round(cash * 100) / 100;
+function cleanAmount(raw) {
+  const amount = Number(raw);
+  if (!Number.isFinite(amount) || amount < 0) throw fail(400, 'The amount to invest must be zero or more');
+  return Math.round(amount * 100) / 100;
 }
 
 async function create(userId, body) {
@@ -68,9 +103,9 @@ async function create(userId, body) {
   const existing = await list(userId);
   if (existing.some(p => p.name.toLowerCase() === name.toLowerCase())) throw fail(409, `There is already a portfolio called "${name}"`);
   const now = new Date().toISOString();
-  const data = { user_id: userId, name, cash: body?.cash != null ? cleanCash(body.cash) : 0, created_at: now, updated_at: now };
+  const data = { user_id: userId, name, funded: body?.funded != null ? cleanAmount(body.funded) : 0, created_at: now, updated_at: now };
   const ref = await col().add(data);
-  return { id: ref.id, name, is_default: false, cash: data.cash };
+  return view({ id: ref.id, ...data }, 0);
 }
 
 async function update(userId, id, body) {
@@ -81,7 +116,7 @@ async function update(userId, id, body) {
     const others = (await list(userId)).filter(p => p.id !== portfolio.id);
     if (others.some(p => p.name.toLowerCase() === patch.name.toLowerCase())) throw fail(409, `There is already a portfolio called "${patch.name}"`);
   }
-  if (body?.cash !== undefined) patch.cash = cleanCash(body.cash);
+  if (body?.funded !== undefined) patch.funded = cleanAmount(body.funded);
   if (Object.keys(patch).length === 0) throw fail(400, 'Nothing to update');
   patch.updated_at = new Date().toISOString();
   await col().doc(portfolio.id).update(patch);
@@ -146,8 +181,57 @@ async function listPositions(userId, id) {
     .map(positionView);
 }
 
+// What a position looks like after one more buy: shares add up and the cost
+// per share becomes the average paid. Pure.
+function mergeBuy(existing, buy) {
+  const shares = (existing?.shares || 0) + buy.shares;
+  const cost = (existing?.shares || 0) * (existing?.purchase_price || 0) + buy.shares * buy.price;
+  return {
+    shares,
+    purchase_price: shares > 0 ? cost / shares : 0,
+    buys: [...(existing?.buys || []), { shares: buy.shares, price: buy.price, date: buy.date }],
+  };
+}
+
+// Records a purchase in a managed portfolio. The ticker must be in an open
+// bet's basket (`betFor(ticker)` resolves that bet or null), so every
+// position has a thesis behind it. Adds to the position if one exists.
+async function recordBuy(userId, id, body, { lookup, betFor }) {
+  const portfolio = await requireManaged(userId, id);
+  const fields = cleanPosition({ ticker: body.ticker, shares: body.shares, cost_per_share: body.price, purchase_date: body.date, account: body.account });
+  const bet = await betFor(fields.ticker);
+  if (!bet) throw fail(409, `${fields.ticker} is not in any open bet. Add it to a bet's basket first, then record the buy.`);
+  const buy = { shares: fields.shares, price: fields.purchase_price, date: fields.purchase_date || new Date().toISOString().slice(0, 10) };
+
+  const existing = (await positionDocs(userId, portfolio.id)).find(p => p.ticker === fields.ticker);
+  if (existing) {
+    const merged = mergeBuy(existing, buy);
+    const patch = { ...merged };
+    if (fields.platform) patch.platform = fields.platform;
+    await db.collection('investments').doc(existing.id).update(patch);
+    return { position: positionView({ ...existing, ...patch }), bet_id: bet.id, portfolio: await get(userId, portfolio.id) };
+  }
+  const quote = await lookup(fields.ticker).catch(() => ({ error: true }));
+  const data = {
+    user_id: userId,
+    portfolio_id: portfolio.id,
+    ticker: fields.ticker,
+    name: quote?.name || fields.ticker,
+    ...mergeBuy(null, buy),
+    purchase_date: buy.date,
+    platform: fields.platform ?? '',
+    category: 'growth',
+    current_price: quote?.price ?? null,
+    created_at: new Date().toISOString(),
+  };
+  const docId = randomUUID();
+  await db.collection('investments').doc(docId).set(data);
+  return { position: positionView({ id: docId, ...data }), bet_id: bet.id, portfolio: await get(userId, portfolio.id) };
+}
+
 // `lookup(ticker)` resolves { name, price } or { error }; injected so the
 // route can use the quote service and checks can run without the network.
+// Used by checks and scripts; the page records buys instead.
 async function addPosition(userId, id, body, lookup) {
   const portfolio = await requireManaged(userId, id);
   const fields = cleanPosition(body);
@@ -179,16 +263,14 @@ async function loadPosition(userId, portfolioId, positionId) {
   return doc;
 }
 
-async function updatePosition(userId, id, positionId, body, lookup) {
+async function updatePosition(userId, id, positionId, body) {
   const portfolio = await requireManaged(userId, id);
   const doc = await loadPosition(userId, portfolio.id, positionId);
   const fields = cleanPosition(body, { partial: true });
   if (Object.keys(fields).length === 0) throw fail(400, 'Nothing to update');
-  if (fields.ticker && fields.ticker !== doc.data().ticker) {
-    const quote = await lookup(fields.ticker).catch(() => ({ error: true }));
-    fields.name = quote?.name || fields.ticker;
-    fields.current_price = quote?.price ?? null;
-  }
+  // A position's ticker is fixed: a different ticker is a different buy,
+  // recorded from its bet.
+  if (fields.ticker && fields.ticker !== doc.data().ticker) throw fail(400, 'A position cannot change ticker. Remove it and record the buy from the bet instead.');
   await doc.ref.update(fields);
   return positionView({ id: doc.id, ...doc.data(), ...fields });
 }
@@ -202,7 +284,7 @@ async function removePosition(userId, id, positionId) {
 module.exports = {
   MINE, MINE_PORTFOLIO, belongsTo,
   list, get, create, update, remove,
-  listPositions, addPosition, updatePosition, removePosition,
+  listPositions, addPosition, updatePosition, removePosition, recordBuy,
   // exported for checks
-  cleanPosition, cleanName, cleanCash,
+  cleanPosition, cleanName, cleanAmount, mergeBuy, view,
 };

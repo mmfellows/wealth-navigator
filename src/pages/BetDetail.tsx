@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { authedFetch } from '../services/authRedirect';
-import { Button, Card, Label, fmtUSD, toast } from '../components/ui';
+import { Button, Card, Label, toast } from '../components/ui';
 import Markdown from '../components/Markdown';
 import { cn } from '../lib/cn';
+import { BasketPlan, PortfolioPlan } from '../components/BasketPlan';
 import {
   ArrowLeft, Check, Globe, Hammer, Loader2, Pencil, Radar, Send, Swords, Trash2, X,
 } from 'lucide-react';
@@ -69,7 +70,7 @@ interface Message {
 interface Prospectus {
   bet: Bet;
   position: Position | null;
-  positions?: { portfolio: { id: string; name: string; is_default: boolean }; position: Position | null }[];
+  positions?: (PortfolioPlan & { position: Position | null })[];
   briefings: Briefing[];
   messages: Message[];
   workshop_available: boolean;
@@ -151,8 +152,6 @@ const BetDetail: React.FC = () => {
   const [asking, setAsking] = useState(false);
   const [live, setLive] = useState<{ text: string; activity: string | null; proposals: Proposal[] } | null>(null);
   const [resolving, setResolving] = useState<string | null>(null);
-  // Which portfolio's position the basket shows.
-  const [portfolioId, setPortfolioId] = useState<string>(() => { try { return localStorage.getItem('wn_portfolio') || 'mine'; } catch { return 'mine'; } });
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
@@ -258,19 +257,9 @@ const BetDetail: React.FC = () => {
   if (!data) return <div className="flex items-center gap-2 text-sm text-ever-dim"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>;
 
   const { bet, briefings, messages } = data;
-  const positions = data.positions && data.positions.length > 0
-    ? data.positions
-    : [{ portfolio: { id: 'mine', name: 'Mine', is_default: true }, position: data.position }];
-  const shown = positions.find(p => p.portfolio.id === portfolioId) || positions[0];
-  const position = shown.position;
+  const plans = data.positions || [];
   const written = SECTIONS.filter(s => (bet[s.field] || '').trim()).length;
   const rolesWritten = bet.tickers.filter(t => (bet.roles?.[t] || '').trim()).length;
-  const heldByTicker = new Map<string, { value: number; quantity: number }>();
-  for (const h of position?.holdings || []) {
-    const prev = heldByTicker.get(h.ticker) || { value: 0, quantity: 0 };
-    heldByTicker.set(h.ticker, { value: prev.value + (h.current_value || 0), quantity: prev.quantity + (h.quantity || 0) });
-  }
-  const betValue = position?.current_value || 0;
 
   return (
     <div className="space-y-5">
@@ -298,64 +287,23 @@ const BetDetail: React.FC = () => {
           {!bet.is_synthetic && (
             <Card>
               <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                <h2 className="text-[16px] font-semibold tracking-tight text-ever-ink">The basket</h2>
-                {position?.held ? (
-                  <span className="font-mono text-[11px] text-ever-dim">
-                    {fmtUSD(betValue)}
-                    {position.pct_of_invested_total != null ? ` · ${position.pct_of_invested_total}% of invested` : ''}
-                    {position.gain_loss != null ? ` · ${position.gain_loss >= 0 ? '+' : ''}${fmtUSD(position.gain_loss)}` : ''}
-                  </span>
-                ) : (
-                  <span className="font-mono text-[11px] text-ever-dim">{position ? 'No position yet' : 'Position unavailable'}</span>
-                )}
+                <h2 className="text-[16px] font-semibold tracking-tight text-ever-ink">The basket and buy plan</h2>
+                <Link to="/ideas" className="text-[12.5px] text-ever-teal hover:underline">Buy list</Link>
               </div>
-              {positions.length > 1 && (
-                <div className="mb-3 flex flex-wrap gap-1" role="tablist" aria-label="Portfolio">
-                  {positions.map(p => (
-                    <button
-                      key={p.portfolio.id}
-                      role="tab"
-                      aria-selected={p.portfolio.id === shown.portfolio.id}
-                      onClick={() => setPortfolioId(p.portfolio.id)}
-                      className={cn(
-                        'rounded-[8px] border px-2.5 py-1 text-[12.5px] transition',
-                        p.portfolio.id === shown.portfolio.id ? 'border-ever-lime text-ever-ink' : 'border-ever-line text-ever-dim hover:text-ever-ink',
-                      )}
-                    >
-                      {p.portfolio.name}{p.position?.held ? ` · ${fmtUSD(p.position.current_value)}` : ''}
-                    </button>
-                  ))}
-                </div>
-              )}
               {bet.tickers.length === 0 ? (
                 <p className="text-sm text-ever-dim">No tickers on this bet yet. Add them from the Bets page.</p>
               ) : (
-                <div className="divide-y divide-ever-line">
-                  {bet.tickers.map(t => {
-                    const held = heldByTicker.get(t);
-                    return (
-                      <div key={t} className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-3 py-2.5 sm:grid-cols-[5.5rem_minmax(0,1fr)_8rem]">
-                        <div className="font-mono text-[13px] text-ever-ink">{t}</div>
-                        <RoleEditor
-                          value={bet.roles?.[t] || ''}
-                          onSave={text => {
-                            const roles = { ...(bet.roles || {}) };
-                            if (text) roles[t] = text; else delete roles[t];
-                            return saveBet({ roles });
-                          }}
-                        />
-                        <div className="col-start-2 text-[12px] text-ever-dim sm:col-start-3 sm:text-right">
-                          {held ? (
-                            <>
-                              <div className="text-ever-ink">{fmtUSD(held.value)}</div>
-                              <div>{betValue > 0 ? `${Math.round((held.value / betValue) * 100)}% of bet` : ''}</div>
-                            </>
-                          ) : 'Not held'}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                <BasketPlan
+                  betId={bet.id}
+                  plans={plans}
+                  roles={bet.roles || {}}
+                  onChanged={load}
+                  onSaveRole={(ticker, text) => {
+                    const roles = { ...(bet.roles || {}) };
+                    if (text) roles[ticker] = text; else delete roles[ticker];
+                    return saveBet({ roles });
+                  }}
+                />
               )}
             </Card>
           )}
@@ -539,37 +487,6 @@ const Section: React.FC<{ title: string; hint: string; placeholder: string; valu
         <button onClick={start} className="text-sm text-ever-teal hover:underline">Write this section</button>
       )}
     </Card>
-  );
-};
-
-// One company's role in the basket, edited in its row.
-const RoleEditor: React.FC<{ value: string; onSave: (value: string) => Promise<boolean> }> = ({ value, onSave }) => {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(value);
-  const [saving, setSaving] = useState(false);
-
-  const save = async () => {
-    setSaving(true);
-    const ok = await onSave(draft.trim());
-    setSaving(false);
-    if (ok) setEditing(false);
-  };
-
-  if (editing) {
-    return (
-      <div>
-        <textarea rows={2} autoFocus value={draft} onChange={e => setDraft(e.target.value)} placeholder="Why it is in the basket and what part it plays." className={inputClass} />
-        <div className="mt-1.5 flex gap-2">
-          <Button onClick={save} disabled={saving} className="px-3 py-1 text-[12.5px]">{saving ? 'Saving…' : 'Save'}</Button>
-          <Button variant="ghost" onClick={() => setEditing(false)} disabled={saving} className="px-3 py-1 text-[12.5px]">Cancel</Button>
-        </div>
-      </div>
-    );
-  }
-  return (
-    <button onClick={() => { setDraft(value); setEditing(true); }} className="text-left text-[13px] leading-snug hover:underline">
-      {value.trim() ? <span className="text-ever-ink">{value}</span> : <span className="text-ever-teal">Add its role</span>}
-    </button>
   );
 };
 

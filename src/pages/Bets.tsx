@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Plus, X, CheckCircle, Edit2, Trash2, Target, Clock, Archive, AlertCircle, ArrowRight } from 'lucide-react';
 import { Card, Button } from '../components/ui';
 import { cn } from '../lib/cn';
@@ -59,7 +59,7 @@ const emptyForm = {
   target_sell_date: '',
   thesis: '',
   invalidation: '',
-  status: 'active' as BetStatus,
+  status: 'planned' as BetStatus,
 };
 
 const Bets: React.FC = () => {
@@ -84,6 +84,20 @@ const Bets: React.FC = () => {
   };
 
   useEffect(() => { load(); }, []);
+
+  // /bets?new=TICKER[,TICKER] opens the form with the basket filled in: the
+  // way a ticker from Research, the old watchlist or an unallocated holding
+  // becomes a bet.
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    const tickers = params.get('new');
+    if (tickers === null) return;
+    setEditing(null);
+    setForm({ ...emptyForm, tickers: tickers.split(',').map(t => t.trim().toUpperCase()).filter(Boolean).join(', ') });
+    setSubmitError(null);
+    setShowForm(true);
+    setParams({}, { replace: true });
+  }, [params, setParams]);
 
   const filtered = useMemo(() => {
     if (tab === 'active') return bets.filter(b => b.status === 'active');
@@ -387,9 +401,10 @@ const Bets: React.FC = () => {
                   onChange={e => setForm({ ...form, status: e.target.value as BetStatus })}
                   className="w-full px-3 py-2 bg-ever-bg border border-ever-line text-ever-ink rounded-lg focus:outline-none focus:border-ever-lime"
                 >
+                  <option value="planned">Planned — thesis set, not yet bought</option>
                   <option value="active">Active — I hold positions for this</option>
-                  <option value="planned">Planned — committed thesis, not yet bought</option>
                 </select>
+                <p className="text-xs text-ever-dim mt-1">A planned bet turns active on its own once you hold something in its basket.</p>
               </div>
 
               <div>

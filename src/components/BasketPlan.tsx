@@ -1,0 +1,269 @@
+import React, { useState } from 'react';
+import { authedFetch } from '../services/authRedirect';
+import { Button, fmtUSD, toast } from './ui';
+import { cn } from '../lib/cn';
+import { MoneyInput, parseMoney } from './MoneyInput';
+
+// A bet's basket as a buy plan, one portfolio at a time: what each company
+// is for, how much is meant to go into it, how much has been bought, and
+// where the price sits against the entry price. Buys in a managed portfolio
+// are recorded here; the user's own fill in from linked accounts.
+
+export interface PlanRow {
+  ticker: string;
+  target: number;
+  entry: number | null;
+  shares_held: number;
+  value: number;
+  bought: number;
+  bought_is_cost: boolean;
+  remaining: number;
+  price: number | null;
+  shares_to_buy: number | null;
+  pct_from_entry: number | null;
+  at_or_below_entry: boolean;
+}
+
+export interface PortfolioPlan {
+  portfolio: { id: string; name: string; is_default: boolean; cash: number | null };
+  rows: PlanRow[];
+  totals: { target: number; bought: number; remaining: number; value: number };
+}
+
+const inputClass = 'w-full rounded-lg border border-ever-line bg-ever-bg px-3 py-1.5 text-sm text-ever-ink placeholder-ever-faint focus:border-ever-lime focus:outline-none';
+const price = (n: number | null) => (n == null ? '—' : `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+const today = () => new Date().toISOString().slice(0, 10);
+
+async function send(url: string, method: string, body: object) {
+  const res = await authedFetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error || 'Something went wrong. Please try again.');
+  return data;
+}
+
+function entryNote(row: PlanRow): { text: string; good: boolean } | null {
+  if (row.entry == null) return null;
+  if (row.pct_from_entry == null) return { text: `buy at or below ${price(row.entry)}`, good: false };
+  if (row.at_or_below_entry) return { text: `at or below your ${price(row.entry)} entry`, good: true };
+  return { text: `${row.pct_from_entry}% above your ${price(row.entry)} entry`, good: false };
+}
+
+export const BasketPlan: React.FC<{
+  betId: string;
+  plans: PortfolioPlan[];
+  roles: Record<string, string>;
+  onSaveRole: (ticker: string, text: string) => Promise<boolean>;
+  /** Called after targets are saved or a buy is recorded, to reload the bet. */
+  onChanged: () => Promise<void>;
+}> = ({ betId, plans, roles, onSaveRole, onChanged }) => {
+  const [portfolioId, setPortfolioId] = useState<string>(() => { try { return localStorage.getItem('wn_portfolio') || 'mine'; } catch { return 'mine'; } });
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<Record<string, { target: string; entry: string }>>({});
+  const [saving, setSaving] = useState(false);
+  const [buying, setBuying] = useState<string | null>(null);
+  const [buy, setBuy] = useState({ shares: '', price: '', date: today() });
+
+  const plan = plans.find(p => p.portfolio.id === portfolioId) || plans[0];
+  if (!plan) return null;
+  const managed = !plan.portfolio.is_default;
+
+  const startEdit = () => {
+    setDraft(Object.fromEntries(plan.rows.map(r => [r.ticker, { target: r.target ? String(r.target) : '', entry: r.entry != null ? String(r.entry) : '' }])));
+    setBuying(null);
+    setEditing(true);
+  };
+
+  const saveTargets = async () => {
+    setSaving(true);
+    try {
+      const targets = Object.fromEntries(Object.entries(draft).map(([t, v]) => [t, { target: parseMoney(v.target) ?? 0, entry: parseMoney(v.entry) }]));
+      await send(`/api/bets/${betId}/plan/${plan.portfolio.id}`, 'PUT', { targets });
+      await onChanged();
+      setEditing(false);
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const startBuy = (row: PlanRow) => {
+    setEditing(false);
+    setBuy({ shares: row.shares_to_buy ? String(Math.floor(row.shares_to_buy)) : '', price: row.price != null ? String(row.price) : '', date: today() });
+    setBuying(row.ticker);
+  };
+
+  const recordBuy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!buying) return;
+    setSaving(true);
+    try {
+      await send(`/api/portfolios/${plan.portfolio.id}/buys`, 'POST', { ticker: buying, shares: Number(buy.shares), price: parseMoney(buy.price), date: buy.date });
+      toast.success(`Recorded ${buy.shares} ${buying} in ${plan.portfolio.name}`);
+      setBuying(null);
+      await onChanged();
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const buyCost = (Number(buy.shares) || 0) * (parseMoney(buy.price) || 0);
+
+  return (
+    <div>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1" role="tablist" aria-label="Portfolio">
+          {plans.length > 1 && plans.map(p => (
+            <button
+              key={p.portfolio.id}
+              role="tab"
+              aria-selected={p.portfolio.id === plan.portfolio.id}
+              onClick={() => { setPortfolioId(p.portfolio.id); setEditing(false); setBuying(null); }}
+              className={cn(
+                'rounded-[8px] border px-2.5 py-1 text-[12.5px] transition',
+                p.portfolio.id === plan.portfolio.id ? 'border-ever-lime text-ever-ink' : 'border-ever-line text-ever-dim hover:text-ever-ink',
+              )}
+            >
+              {p.portfolio.name}{p.totals.value > 0 ? ` · ${fmtUSD(p.totals.value)}` : ''}
+            </button>
+          ))}
+        </div>
+        {!editing && (
+          <button onClick={startEdit} className="text-[12.5px] text-ever-teal hover:underline">
+            {plan.totals.target > 0 ? 'Edit targets' : 'Set targets'}
+          </button>
+        )}
+      </div>
+
+      <div className="mb-2 text-[12.5px] text-ever-dim">
+        {plan.totals.target > 0
+          ? <>Plan for {plan.portfolio.name}: <span className="text-ever-ink">{fmtUSD(plan.totals.bought)}</span> bought of <span className="text-ever-ink">{fmtUSD(plan.totals.target)}</span>, {fmtUSD(plan.totals.remaining)} to go.</>
+          : <>No targets for {plan.portfolio.name} yet. Set how much you want in each company and the price you would like to pay.</>}
+        {managed && plan.portfolio.cash != null && <> {fmtUSD(plan.portfolio.cash)} uninvested in this portfolio.</>}
+      </div>
+
+      <div className="divide-y divide-ever-line">
+        {plan.rows.map(row => {
+          const note = entryNote(row);
+          const pct = row.target > 0 ? Math.min(100, Math.round((row.bought / row.target) * 100)) : 0;
+          return (
+            <div key={row.ticker} className="py-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <div className="flex flex-wrap items-baseline gap-x-3">
+                  <span className="font-mono text-[14px] text-ever-ink">{row.ticker}</span>
+                  <span className="text-[12.5px] text-ever-dim">{price(row.price)}</span>
+                  {note && <span className={cn('text-[12.5px]', note.good ? 'text-ever-pos' : 'text-ever-dim')}>{note.text}</span>}
+                </div>
+                {!editing && (
+                  <div className="text-right text-[12.5px] text-ever-dim">
+                    {row.target > 0 ? (
+                      <><span className="text-ever-ink">{fmtUSD(row.bought)}</span> of {fmtUSD(row.target)}{row.remaining > 0 && row.shares_to_buy ? ` · about ${Math.floor(row.shares_to_buy).toLocaleString()} shares to go` : row.remaining === 0 ? ' · filled' : ''}</>
+                    ) : row.shares_held > 0 ? (
+                      <><span className="text-ever-ink">{fmtUSD(row.value)}</span> held · no target</>
+                    ) : 'No target'}
+                  </div>
+                )}
+              </div>
+
+              {!editing && row.target > 0 && (
+                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-ever-track" aria-hidden>
+                  <div className="h-full rounded-full bg-ever-lime" style={{ width: `${pct}%` }} />
+                </div>
+              )}
+
+              {editing && (
+                <div className="mt-2 grid grid-cols-2 gap-3 sm:max-w-md">
+                  <label className="block">
+                    <span className="mb-1 block text-[12px] text-ever-dim">Target ($)</span>
+                    <MoneyInput value={draft[row.ticker]?.target ?? ''} onChange={v => setDraft({ ...draft, [row.ticker]: { ...draft[row.ticker], target: v } })} placeholder="5,000" className={inputClass} />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-[12px] text-ever-dim">Buy at or below ($)</span>
+                    <MoneyInput value={draft[row.ticker]?.entry ?? ''} onChange={v => setDraft({ ...draft, [row.ticker]: { ...draft[row.ticker], entry: v } })} placeholder="optional" className={inputClass} />
+                  </label>
+                </div>
+              )}
+
+              <div className="mt-2">
+                <RoleEditor value={roles[row.ticker] || ''} onSave={text => onSaveRole(row.ticker, text)} />
+              </div>
+
+              {!editing && managed && buying !== row.ticker && (
+                <button onClick={() => startBuy(row)} className="mt-2 text-[12.5px] text-ever-teal hover:underline">Record a buy</button>
+              )}
+              {!editing && !managed && row.shares_held === 0 && row.target > 0 && (
+                <div className="mt-2 text-[12px] text-ever-faint">Fills in from your linked accounts after you buy.</div>
+              )}
+
+              {buying === row.ticker && (
+                <form onSubmit={recordBuy} className="mt-3 rounded-[10px] border border-ever-line p-3">
+                  <div className="grid grid-cols-3 gap-3 sm:max-w-lg">
+                    <label className="block">
+                      <span className="mb-1 block text-[12px] text-ever-dim">Shares</span>
+                      <input required type="number" min="0" step="any" value={buy.shares} onChange={e => setBuy({ ...buy, shares: e.target.value })} className={inputClass} />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-[12px] text-ever-dim">Price paid ($)</span>
+                      <MoneyInput required value={buy.price} onChange={v => setBuy({ ...buy, price: v })} className={inputClass} />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-[12px] text-ever-dim">Date</span>
+                      <input required type="date" value={buy.date} onChange={e => setBuy({ ...buy, date: e.target.value })} className={inputClass} />
+                    </label>
+                  </div>
+                  <div className="mt-2 text-[12.5px] text-ever-dim">
+                    {buyCost > 0 ? <>Costs {fmtUSD(buyCost)}{plan.portfolio.cash != null ? `, leaving ${fmtUSD(Math.max(0, plan.portfolio.cash - buyCost))} uninvested in ${plan.portfolio.name}` : ''}.{plan.portfolio.cash != null && buyCost > plan.portfolio.cash ? ' That is more than its uninvested cash.' : ''}</> : `Recorded in ${plan.portfolio.name} and taken out of its uninvested cash.`}
+                  </div>
+                  <div className="mt-2.5 flex gap-2">
+                    <Button type="submit" disabled={saving} className="px-3 py-1.5 text-[13px]">{saving ? 'Saving…' : 'Record buy'}</Button>
+                    <Button type="button" variant="ghost" onClick={() => setBuying(null)} disabled={saving} className="px-3 py-1.5 text-[13px]">Cancel</Button>
+                  </div>
+                </form>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {editing && (
+        <div className="mt-3 flex justify-end gap-2">
+          <Button variant="ghost" onClick={() => setEditing(false)} disabled={saving}>Cancel</Button>
+          <Button onClick={saveTargets} disabled={saving}>{saving ? 'Saving…' : 'Save targets'}</Button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// One company's role in the basket, edited in its row.
+const RoleEditor: React.FC<{ value: string; onSave: (value: string) => Promise<boolean> }> = ({ value, onSave }) => {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    setSaving(true);
+    const ok = await onSave(draft.trim());
+    setSaving(false);
+    if (ok) setEditing(false);
+  };
+
+  if (editing) {
+    return (
+      <div>
+        <textarea rows={2} autoFocus value={draft} onChange={e => setDraft(e.target.value)} placeholder="Why it is in the basket and what part it plays." className="w-full rounded-lg border border-ever-line bg-ever-bg px-3 py-2 text-sm text-ever-ink placeholder-ever-faint focus:border-ever-lime focus:outline-none" />
+        <div className="mt-1.5 flex gap-2">
+          <Button onClick={save} disabled={saving} className="px-3 py-1 text-[12.5px]">{saving ? 'Saving…' : 'Save'}</Button>
+          <Button variant="ghost" onClick={() => setEditing(false)} disabled={saving} className="px-3 py-1 text-[12.5px]">Cancel</Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <button onClick={() => { setDraft(value); setEditing(true); }} className="text-left text-[13px] leading-snug hover:underline">
+      {value.trim() ? <span className="text-ever-dim">{value}</span> : <span className="text-ever-teal">Add its role</span>}
+    </button>
+  );
+};

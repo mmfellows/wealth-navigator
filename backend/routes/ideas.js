@@ -78,67 +78,13 @@ router.get('/', optionalAuth, async (req, res) => {
   }
 });
 
-// Add idea (a.k.a. watchlist item — a thesis you haven't pulled the trigger on yet)
-router.post('/', optionalAuth, async (req, res) => {
-  try {
-    const userId = req.user.id;
-    const {
-      ticker,
-      category,
-      confidence = 'medium',
-      notes,
-      price_target,
-      intended_bet_type,
-      target_buy_price,
-    } = req.body;
-
-    if (!ticker || !category || !notes) {
-      return res.status(400).json({ error: 'Ticker, category, and notes are required' });
-    }
-
-    if (!['low-risk', 'growth', 'speculative'].includes(category)) {
-      return res.status(400).json({ error: 'Category must be low-risk, growth, or speculative' });
-    }
-
-    if (!['high', 'medium', 'low'].includes(confidence)) {
-      return res.status(400).json({ error: 'Confidence must be high, medium, or low' });
-    }
-
-    if (intended_bet_type && !['Long', 'Mid', 'Short'].includes(intended_bet_type)) {
-      return res.status(400).json({ error: 'intended_bet_type must be Long, Mid, or Short' });
-    }
-
-    const currentPrice = await stockService.getStockPrice(ticker);
-    const companyName = await stockService.getCompanyName(ticker);
-    const marketCap = await stockService.getMarketCap(ticker);
-    const marketCapCategory = stockService.getMarketCapCategory(marketCap);
-
-    const id = generateId();
-    const data = {
-      user_id: userId,
-      ticker: ticker.toUpperCase(),
-      name: companyName,
-      category,
-      confidence,
-      current_price: currentPrice,
-      notes,
-      price_target: price_target || null,
-      intended_bet_type: intended_bet_type || null,
-      target_buy_price: target_buy_price ?? null,
-      market_cap: marketCap,
-      market_cap_category: marketCapCategory,
-      date_added: new Date().toISOString().split('T')[0],
-      created_at: new Date().toISOString(),
-    };
-
-    await db.collection('ideas').doc(id).set(data);
-
-    res.status(201).json({ id, ...data });
-  } catch (error) {
-    console.error('Error adding idea:', error);
-    res.status(500).json({ error: 'Failed to add investment idea' });
-  }
+// Adding a free-standing watchlist item is retired: tickers enter through a
+// bet's basket, and the buy list is derived from bets. Items saved before
+// that can still be turned into a bet (promote) or removed.
+router.post('/', optionalAuth, (req, res) => {
+  res.status(410).json({ error: 'The watchlist is now built from your bets. Start a bet for this ticker instead.' });
 });
+
 
 // Update idea
 router.put('/:id', optionalAuth, async (req, res) => {
@@ -182,7 +128,8 @@ router.post('/:id/promote', optionalAuth, async (req, res) => {
   try {
     const userId = req.user.id;
     const { id } = req.params;
-    const { bet_type, name, buy_date, target_sell_date, status = 'active' } = req.body || {};
+    // Promoted items start as planned; a bet turns active when first held.
+    const { bet_type, name, buy_date, target_sell_date, status = 'planned' } = req.body || {};
 
     const doc = await db.collection('ideas').doc(id).get();
     if (!doc.exists || doc.data().user_id !== userId) {
